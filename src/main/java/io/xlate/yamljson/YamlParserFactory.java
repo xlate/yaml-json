@@ -15,8 +15,10 @@
  */
 package io.xlate.yamljson;
 
+import static io.xlate.yamljson.SettingsBuilder.getConfig;
 import static io.xlate.yamljson.SettingsBuilder.getProperty;
 import static io.xlate.yamljson.SettingsBuilder.loadProvider;
+import static io.xlate.yamljson.SettingsBuilder.noProvidersFound;
 import static io.xlate.yamljson.SettingsBuilder.replace;
 
 import java.io.InputStream;
@@ -48,8 +50,7 @@ class YamlParserFactory implements JsonParserFactory, SettingsBuilder {
             props -> new org.yaml.snakeyaml.Yaml(buildLoaderOptions(props));
 
     static LoaderOptions buildLoaderOptions(Map<String, Object> properties) {
-        return Optional.ofNullable(properties.get(Yaml.Settings.LOAD_CONFIG))
-                .map(LoaderOptions.class::cast)
+        return getConfig(properties, Yaml.Settings.LOAD_CONFIG, LoaderOptions.class)
                 .orElseGet(LoaderOptions::new);
     }
 
@@ -67,8 +68,7 @@ class YamlParserFactory implements JsonParserFactory, SettingsBuilder {
 
         @SuppressWarnings("removal")
         static LoadSettings buildLoadSettings(Map<String, Object> properties) {
-            return Optional.ofNullable(properties.get(Yaml.Settings.LOAD_CONFIG))
-                    .map(LoadSettings.class::cast)
+            return getConfig(properties, Yaml.Settings.LOAD_CONFIG, LoadSettings.class)
                     .orElseGet(() -> LoadSettings.builder()
                             .setUseMarks(getProperty(properties, Yaml.Settings.LOAD_USE_MARKS, Boolean::valueOf, true))
                             .build());
@@ -77,6 +77,12 @@ class YamlParserFactory implements JsonParserFactory, SettingsBuilder {
 
     static final Function<Map<String, Object>, Object> SNAKEYAML_ENGINE_FACTORY =
             SnakeYamlEngineFactory::new;
+
+    /**
+     * Name of {@link Yaml.Settings#LOAD_MAX_ALIAS_EXPANSION_SIZE} prior to 0.3.0,
+     * without the {@code io.xlate.yamljson.} prefix.
+     */
+    static final String LEGACY_MAX_ALIAS_EXPANSION_SIZE = "LOAD_MAX_ALIAS_EXPANSION_SIZE";
 
     private final Map<String, Object> properties;
     private final boolean useSnakeYamlEngine;
@@ -92,7 +98,8 @@ class YamlParserFactory implements JsonParserFactory, SettingsBuilder {
             snakeYamlProvider = Optional.empty()
                 .or(() -> loadProvider(this.properties, SNAKEYAML_FACTORY))
                 .or(() -> loadProvider(this.properties, SNAKEYAML_ENGINE_FACTORY))
-                .orElseThrow(SettingsBuilder::noProvidersFound);
+                .orElseThrow(() -> noProvidersFound(this.properties, Yaml.Settings.LOAD_CONFIG,
+                        "org.yaml.snakeyaml.LoaderOptions", "org.snakeyaml.engine.v2.api.LoadSettings"));
 
             useSnakeYamlEngine = snakeYamlProvider instanceof SnakeYamlEngineFactory;
         } else {
@@ -108,6 +115,11 @@ class YamlParserFactory implements JsonParserFactory, SettingsBuilder {
         yamlReaderProvider = useSnakeYamlEngine
                 ? org.snakeyaml.engine.v2.api.YamlUnicodeReader::new
                 : org.yaml.snakeyaml.reader.UnicodeReader::new;
+
+        // Accept the unprefixed name of this setting used prior to 0.3.0
+        if (this.properties.containsKey(LEGACY_MAX_ALIAS_EXPANSION_SIZE)) {
+            this.properties.putIfAbsent(Yaml.Settings.LOAD_MAX_ALIAS_EXPANSION_SIZE, this.properties.get(LEGACY_MAX_ALIAS_EXPANSION_SIZE));
+        }
 
         // Ensure this property is always set, defaulting to a limit that guards against "billion laughs" documents
         replace(this.properties, Yaml.Settings.LOAD_MAX_ALIAS_EXPANSION_SIZE, Long::valueOf, Yaml.Settings.DEFAULT_MAX_ALIAS_EXPANSION_SIZE);

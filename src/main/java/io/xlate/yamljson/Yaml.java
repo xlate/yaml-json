@@ -136,10 +136,15 @@ public final class Yaml {
          * Prior to 0.3.0, this limit was disabled by default, counted only
          * scalars, and applied to each alias separately rather than to the
          * stream as a whole.
+         * <p>
+         * Prior to 0.3.0, the name of this setting was
+         * {@code LOAD_MAX_ALIAS_EXPANSION_SIZE}, without the
+         * {@code io.xlate.yamljson.} prefix of the other settings. That name is
+         * still accepted; when both are set, this one is used.
          *
          * @since 0.1.0
          */
-        public static final String LOAD_MAX_ALIAS_EXPANSION_SIZE = "LOAD_MAX_ALIAS_EXPANSION_SIZE";
+        public static final String LOAD_MAX_ALIAS_EXPANSION_SIZE = PRE + "LOAD_MAX_ALIAS_EXPANSION_SIZE";
 
         /**
          * Default value of {@link #LOAD_MAX_ALIAS_EXPANSION_SIZE}.
