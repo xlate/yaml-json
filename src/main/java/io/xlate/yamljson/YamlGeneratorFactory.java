@@ -15,8 +15,10 @@
  */
 package io.xlate.yamljson;
 
+import static io.xlate.yamljson.SettingsBuilder.getConfig;
 import static io.xlate.yamljson.SettingsBuilder.getProperty;
 import static io.xlate.yamljson.SettingsBuilder.loadProvider;
+import static io.xlate.yamljson.SettingsBuilder.noProvidersFound;
 
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
@@ -54,8 +56,7 @@ class YamlGeneratorFactory implements JsonGeneratorFactory, SettingsBuilder {
 
     @SuppressWarnings("removal")
     static DumperOptions buildDumperOptions(Map<String, Object> properties) {
-        return Optional.ofNullable(properties.get(Yaml.Settings.DUMP_CONFIG))
-                .map(DumperOptions.class::cast)
+        return getConfig(properties, Yaml.Settings.DUMP_CONFIG, DumperOptions.class)
                 .orElseGet(() -> {
                     DumperOptions options = new DumperOptions();
                     copyBoolean(properties, Yaml.Settings.DUMP_EXPLICIT_START, options::setExplicitStart);
@@ -66,8 +67,7 @@ class YamlGeneratorFactory implements JsonGeneratorFactory, SettingsBuilder {
 
     @SuppressWarnings("removal")
     static DumpSettings buildDumpSettings(Map<String, Object> properties) {
-        return Optional.ofNullable(properties.get(Yaml.Settings.DUMP_CONFIG))
-                .map(DumpSettings.class::cast)
+        return getConfig(properties, Yaml.Settings.DUMP_CONFIG, DumpSettings.class)
                 .orElseGet(() -> {
                     DumpSettingsBuilder settings = DumpSettings.builder();
                     copyBoolean(properties, Yaml.Settings.DUMP_EXPLICIT_START, settings::setExplicitStart);
@@ -89,7 +89,8 @@ class YamlGeneratorFactory implements JsonGeneratorFactory, SettingsBuilder {
             snakeYamlSettings = Optional.empty()
                 .or(() -> loadProvider(this.properties, SNAKEYAML_FACTORY))
                 .or(() -> loadProvider(this.properties, SNAKEYAML_ENGINE_FACTORY))
-                .orElseThrow(SettingsBuilder::noProvidersFound);
+                .orElseThrow(() -> noProvidersFound(this.properties, Yaml.Settings.DUMP_CONFIG,
+                        "org.yaml.snakeyaml.DumperOptions", SNAKEYAML_ENGINE_PROVIDER));
 
             useSnakeYamlEngine = SNAKEYAML_ENGINE_PROVIDER.equals(snakeYamlSettings.getClass().getName());
         } else {
