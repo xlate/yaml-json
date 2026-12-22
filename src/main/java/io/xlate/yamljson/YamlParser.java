@@ -19,10 +19,12 @@ import java.io.IOException;
 import java.io.Reader;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.util.AbstractMap;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.List;
@@ -30,7 +32,12 @@ import java.util.ListIterator;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.Spliterator;
+import java.util.Spliterators;
+import java.util.function.Consumer;
 import java.util.logging.Logger;
+import java.util.stream.Stream;
+import java.util.stream.StreamSupport;
 
 import jakarta.json.JsonArray;
 import jakarta.json.JsonArrayBuilder;
@@ -89,6 +96,7 @@ abstract class YamlParser<E, M> implements JsonParser {
     static final String MSG_INVALID_MERGE_ALIAS = "Unable to expand merge key (<<). Alias '%s' must reference a YAML mapping, but found %s/%s";
     static final String MSG_INVALID_MERGE_VALUE = "Unable to expand merge key (<<). Value must be an alias of a YAML mapping, but found %s";
     static final String MSG_ALIAS_LIMIT = "Alias '%s' expansion exceeds the maximum of %d events";
+    static final String MSG_DUPLICATE_KEY = "Duplicate key '%s' in mapping";
     static final String MSG_NESTING_DEPTH = "Nesting depth exceeds the maximum of %d";
     static final String MSG_RECURSIVE_ALIAS = "Alias '%s' refers to an anchor that is not yet complete (recursive alias)";
     static final String MSG_COMPLEX_KEY = "Complex mapping keys are not supported, found %s";
@@ -130,6 +138,7 @@ abstract class YamlParser<E, M> implements JsonParser {
     final Map<String, ?> properties;
     final long maxAliasExpansionSize;
     final int maxNestingDepth;
+    final boolean allowDuplicateKeys;
 
     final Deque<E> yamlEventQueue = new ArrayDeque<>();
     final Deque<Boolean> aliasExpansionQueue = new ArrayDeque<>();
@@ -148,6 +157,12 @@ abstract class YamlParser<E, M> implements JsonParser {
     final List<Boolean> valueIsKey = new ArrayList<>();
     final List<Event> eventStack = new ArrayList<>();
     final List<Boolean> mapMerge = new ArrayList<>();
+    /**
+     * Keys written in each open YAML mapping, when duplicate keys are not
+     * allowed. The entry for a sequence (or every entry, when duplicates are
+     * allowed) is null.
+     */
+    final List<Set<String>> mappingKeys = new ArrayList<>();
     int depth = -1;
     final Deque<Anchor<E>> anchorStack = new ArrayDeque<>();
     long totalAliasExpansion = 0;
@@ -247,6 +262,7 @@ abstract class YamlParser<E, M> implements JsonParser {
         this.properties = properties;
         this.maxAliasExpansionSize = (Long) properties.get(Yaml.Settings.LOAD_MAX_ALIAS_EXPANSION_SIZE);
         this.maxNestingDepth = (Integer) properties.get(Yaml.Settings.LOAD_MAX_NESTING_DEPTH);
+        this.allowDuplicateKeys = (Boolean) properties.get(Yaml.Settings.LOAD_ALLOW_DUPLICATE_KEYS);
     }
 
     void advanceEvent() {
@@ -537,6 +553,7 @@ abstract class YamlParser<E, M> implements JsonParser {
                 mapMerge.set(depth, true);
                 return false;
             }
+            assertUniqueKey(yamlEvent, dataText);
             enqueueString(yamlEvent, Event.KEY_NAME, dataText);
         } else if (isPlain(yamlEvent)) {
             if (dataText.isEmpty()) {
@@ -567,6 +584,8 @@ abstract class YamlParser<E, M> implements JsonParser {
             if (target.events.size() != 1) {
                 throw new IllegalStateException("Expected key but found alias of non-scalar anchor");
             }
+
+            assertUniqueKey(yamlEvent, ((AnchoredDataEvent<E>) target.events.get(0)).value);
 
             // Enqueue the alias event, specifying that the JSON event is KEY_NAME
             enqueue(yamlEvent, Event.KEY_NAME, NumberType.NONE, "", UNSET_NUMBER);
@@ -608,9 +627,25 @@ abstract class YamlParser<E, M> implements JsonParser {
         this.valueIsKey.add(depth, keyExpected);
         eventStack.add(depth, levelEvent);
         mapMerge.add(depth, false);
+        mappingKeys.add(depth, allowDuplicateKeys || levelEvent != Event.START_OBJECT ? null : new HashSet<>());
+    }
+
+    /**
+     * Reject a key written in the YAML when it is already present in the current
+     * mapping and duplicate keys are not allowed. Keys from merges and from the
+     * expansion of aliased mappings are not passed here: they were checked
+     * where they were written.
+     */
+    void assertUniqueKey(E yamlEvent, String key) {
+        Set<String> keys = mappingKeys.get(depth);
+
+        if (keys != null && !keys.add(key)) {
+            throw new JsonParsingException(String.format(MSG_DUPLICATE_KEY, key), getLocation(yamlEvent));
+        }
     }
 
     void decrementDepth() {
+        mappingKeys.remove(depth);
         valueIsKey.remove(depth);
         eventStack.remove(depth);
         mapMerge.remove(depth);
@@ -913,6 +948,87 @@ abstract class YamlParser<E, M> implements JsonParser {
     @Override
     public void skipArray() {
         skip(Event.START_ARRAY);
+    }
+
+    @Override
+    public Stream<JsonValue> getArrayStream() {
+        if (currentEvent() != Event.START_ARRAY) {
+            throw new IllegalStateException("Expected current state to be START_ARRAY, but got [" + currentEvent() + ']');
+        }
+
+        return stream(action -> {
+            if (next() == Event.END_ARRAY) {
+                return false;
+            }
+            action.accept(getValue());
+            return true;
+        });
+    }
+
+    @Override
+    public Stream<Map.Entry<String, JsonValue>> getObjectStream() {
+        if (currentEvent() != Event.START_OBJECT) {
+            throw new IllegalStateException("Expected current state to be START_OBJECT, but got [" + currentEvent() + ']');
+        }
+
+        return stream(action -> {
+            if (next() == Event.END_OBJECT) {
+                return false;
+            }
+            String key = getString();
+            next();
+            action.accept(new AbstractMap.SimpleImmutableEntry<>(key, getValue()));
+            return true;
+        });
+    }
+
+    @Override
+    public Stream<JsonValue> getValueStream() {
+        if (jsonDepth > 0) {
+            throw new IllegalStateException("getValueStream is not supported within an array or object");
+        }
+
+        return stream(action -> {
+            if (!hasNext()) {
+                return false;
+            }
+            next();
+            action.accept(getValue());
+            return true;
+        });
+    }
+
+    interface StreamAdvance<T> {
+        /**
+         * Pass the next element to the action and return true, or return false
+         * at the end of the elements.
+         */
+        boolean tryAdvance(Consumer<? super T> action);
+    }
+
+    /**
+     * Create a sequential stream that reads its elements from this parser on
+     * demand. Once the end is reached, the parser is not read again.
+     */
+    static <T> Stream<T> stream(StreamAdvance<T> advance) {
+        Spliterator<T> spliterator = new Spliterators.AbstractSpliterator<T>(Long.MAX_VALUE, Spliterator.ORDERED | Spliterator.NONNULL) {
+            boolean done = false;
+
+            @Override
+            public boolean tryAdvance(Consumer<? super T> action) {
+                Objects.requireNonNull(action, "action");
+
+                if (done) {
+                    return false;
+                }
+                if (!advance.tryAdvance(action)) {
+                    done = true;
+                }
+                return !done;
+            }
+        };
+
+        return StreamSupport.stream(spliterator, false);
     }
 
     JsonValue getJsonValue(Event requiredEvent) {

@@ -179,6 +179,25 @@ public final class Yaml {
         public static final int DEFAULT_MAX_NESTING_DEPTH = 1000;
 
         /**
+         * Whether a YAML mapping may contain the same key more than once.
+         * Defaults to {@code true}: the value of the last occurrence is used
+         * when building a {@link jakarta.json.JsonObject JsonObject}. When
+         * {@code false}, parsing fails with a
+         * {@link jakarta.json.stream.JsonParsingException JsonParsingException}
+         * at the second occurrence of a key.
+         * <p>
+         * Keys copied into a mapping by a merge key ({@code <<}) are not
+         * duplicates: the keys written in the mapping override them.
+         * <p>
+         * This library reads YAML using the event API of snakeyaml or
+         * snakeyaml-engine, so the {@code allowDuplicateKeys} option of
+         * {@link #LOAD_CONFIG} has no effect.
+         *
+         * @since 0.3.0
+         */
+        public static final String LOAD_ALLOW_DUPLICATE_KEYS = PRE + "LOAD_ALLOW_DUPLICATE_KEYS";
+
+        /**
          * Requires snakeyaml-engine, not supported with snakeyaml.
          *
          * @see org.snakeyaml.engine.v2.api.LoadSettingsBuilder#setUseMarks(boolean)
