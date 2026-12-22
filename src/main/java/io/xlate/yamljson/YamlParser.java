@@ -286,6 +286,22 @@ abstract class YamlParser<E, M> implements JsonParser {
         }
 
         /**
+         * The frame to expand an alias found in this frame.
+         */
+        ExpansionFrame<E> nested(AnchoredAliasEvent<E> aliasEvent) {
+            Set<String> excluded = null;
+
+            if (aliasEvent.merge) {
+                // A merge within a merged mapping adds entries to the same mapping
+                excluded = isMergeTopLevel()
+                        ? union(aliasEvent.excludedKeys, excludedKeys)
+                        : aliasEvent.excludedKeys;
+            }
+
+            return new ExpansionFrame<>(aliasEvent.target.eventsToExpand(aliasEvent.merge), excluded);
+        }
+
+        /**
          * Consume the event if it is part of the value of a skipped entry.
          */
         boolean skip(AnchoredEvent<E> event) {
@@ -463,40 +479,31 @@ abstract class YamlParser<E, M> implements JsonParser {
         while (!stack.isEmpty()) {
             ExpansionFrame<E> frame = stack.peek();
 
-            if (!frame.events.hasNext()) {
-                stack.pop();
-                continue;
-            }
-
-            AnchoredEvent<E> event = frame.events.next();
-
-            if (frame.skip(event)) {
-                continue;
-            }
-
-            if (event instanceof AnchoredAliasEvent) {
-                AnchoredAliasEvent<E> aliasEvent = (AnchoredAliasEvent<E>) event;
-                Set<String> excluded = null;
-
-                if (aliasEvent.merge) {
-                    // A merge within a merged mapping adds entries to the same mapping
-                    excluded = frame.isMergeTopLevel()
-                            ? union(aliasEvent.excludedKeys, frame.excludedKeys)
-                            : aliasEvent.excludedKeys;
-                }
-
-                stack.push(new ExpansionFrame<>(aliasEvent.target.eventsToExpand(aliasEvent.merge), excluded));
+            if (frame.events.hasNext()) {
+                expandEvent(stack, frame, frame.events.next(), result);
             } else {
-                AnchoredDataEvent<E> dataEvent = (AnchoredDataEvent<E>) event;
-
-                if (!frame.exclude(dataEvent)) {
-                    frame.track(dataEvent);
-                    result.add(dataEvent);
-                }
+                stack.pop();
             }
         }
 
         return result;
+    }
+
+    static <E> void expandEvent(Deque<ExpansionFrame<E>> stack, ExpansionFrame<E> frame, AnchoredEvent<E> event, List<AnchoredDataEvent<E>> result) {
+        if (frame.skip(event)) {
+            return;
+        }
+
+        if (event instanceof AnchoredAliasEvent) {
+            stack.push(frame.nested((AnchoredAliasEvent<E>) event));
+        } else {
+            AnchoredDataEvent<E> dataEvent = (AnchoredDataEvent<E>) event;
+
+            if (!frame.exclude(dataEvent)) {
+                frame.track(dataEvent);
+                result.add(dataEvent);
+            }
+        }
     }
 
     static Set<String> union(Set<String> a, Set<String> b) {
@@ -553,47 +560,17 @@ abstract class YamlParser<E, M> implements JsonParser {
      *                     aliases, otherwise 0 (a key is expected next)
      */
     Set<String> keysAhead(int initialLevel) {
-        Set<String> keys = new HashSet<>();
+        KeyScanner scanner = new KeyScanner(initialLevel);
         List<E> scanned = new ArrayList<>();
-        Map<String, String> scalarAnchors = new HashMap<>();
 
         try {
             readYaml(() -> {
-                int level = initialLevel;
-                boolean keyExpected = initialLevel == 0;
+                boolean more = true;
 
-                while (hasNextYamlEvent()) {
+                while (more && hasNextYamlEvent()) {
                     E event = nextYamlEvent();
                     scanned.add(event);
-                    String eventId = getEventId(event);
-                    boolean collectionStart = MAPPING_START.equals(eventId) || SEQUENCE_START.equals(eventId);
-
-                    if (collectionStart || SCALAR.equals(eventId)) {
-                        String anchor = getAnchor(event);
-
-                        if (anchor != null) {
-                            // Only an anchored scalar may be used as a key
-                            scalarAnchors.put(anchor, collectionStart ? null : getValue(event));
-                        }
-                    }
-
-                    if (collectionStart) {
-                        level++;
-                    } else if (MAPPING_END.equals(eventId) || SEQUENCE_END.equals(eventId)) {
-                        if (level == 0) {
-                            return; // End of the current mapping
-                        }
-                        if (--level == 0) {
-                            keyExpected = !keyExpected;
-                        }
-                    } else if (level == 0 && (SCALAR.equals(eventId) || ALIAS.equals(eventId))) {
-                        if (keyExpected) {
-                            addKeyAhead(keys, event, eventId, scalarAnchors);
-                        }
-                        keyExpected = !keyExpected;
-                    } else if (!SCALAR.equals(eventId) && !ALIAS.equals(eventId)) {
-                        return; // End of document or stream: invalid YAML, reported when read
-                    }
+                    more = scanner.accept(event);
                 }
             });
         } finally {
@@ -602,34 +579,107 @@ abstract class YamlParser<E, M> implements JsonParser {
             }
         }
 
-        return keys;
+        return scanner.keys;
     }
 
-    void addKeyAhead(Set<String> keys, E event, String eventId, Map<String, String> scalarAnchors) {
-        String key = null;
+    /**
+     * Collects the keys of a mapping from its YAML events, for
+     * {@link YamlParser#keysAhead(int)}.
+     */
+    final class KeyScanner {
+        final Set<String> keys = new HashSet<>();
+        /**
+         * Anchors defined while scanning: the value of an anchored scalar, or null
+         * for an anchored collection (which cannot be used as a key).
+         */
+        final Map<String, String> scalarAnchors = new HashMap<>();
+        int level;
+        boolean keyExpected;
 
-        if (SCALAR.equals(eventId)) {
-            key = getValue(event);
+        KeyScanner(int initialLevel) {
+            this.level = initialLevel;
+            this.keyExpected = initialLevel == 0;
+        }
 
-            if (MERGE_KEY.equals(key) && isPlain(event)) {
-                key = null;
-            }
-        } else {
-            String alias = getAlias(event);
+        /**
+         * Scan an event, returning false at the end of the mapping.
+         */
+        boolean accept(E event) {
+            String eventId = getEventId(event);
 
-            if (scalarAnchors.containsKey(alias)) {
-                key = scalarAnchors.get(alias);
-            } else {
-                Anchor<E> target = anchors.get(alias);
-
-                if (target != null && target.events.size() == 1) {
-                    key = ((AnchoredDataEvent<E>) target.events.get(0)).value;
-                }
+            switch (eventId) {
+            case MAPPING_START:
+            case SEQUENCE_START:
+                addAnchor(event, null);
+                level++;
+                return true;
+            case MAPPING_END:
+            case SEQUENCE_END:
+                return endCollection();
+            case SCALAR:
+                addAnchor(event, getValue(event));
+                node(event, eventId);
+                return true;
+            case ALIAS:
+                node(event, eventId);
+                return true;
+            default:
+                return false; // End of document or stream: invalid YAML, reported when read
             }
         }
 
-        if (key != null) {
-            keys.add(key);
+        void addAnchor(E event, String scalarValue) {
+            String anchor = getAnchor(event);
+
+            if (anchor != null) {
+                scalarAnchors.put(anchor, scalarValue);
+            }
+        }
+
+        boolean endCollection() {
+            if (level == 0) {
+                return false; // End of the mapping
+            }
+            if (--level == 0) {
+                keyExpected = !keyExpected;
+            }
+            return true;
+        }
+
+        void node(E event, String eventId) {
+            if (level == 0) {
+                if (keyExpected) {
+                    addKey(event, eventId);
+                }
+                keyExpected = !keyExpected;
+            }
+        }
+
+        void addKey(E event, String eventId) {
+            String key = SCALAR.equals(eventId) ? scalarKey(event) : aliasKey(getAlias(event));
+
+            if (key != null) {
+                keys.add(key);
+            }
+        }
+
+        String scalarKey(E event) {
+            String key = getValue(event);
+            return MERGE_KEY.equals(key) && isPlain(event) ? null : key;
+        }
+
+        String aliasKey(String alias) {
+            if (scalarAnchors.containsKey(alias)) {
+                return scalarAnchors.get(alias);
+            }
+
+            Anchor<E> target = anchors.get(alias);
+
+            if (target != null && target.events.size() == 1) {
+                return ((AnchoredDataEvent<E>) target.events.get(0)).value;
+            }
+
+            return null;
         }
     }
 
