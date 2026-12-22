@@ -116,12 +116,36 @@ public final class Yaml {
         public static final String YAML_VERSION = PRE + "YAML_VERSION";
 
         /**
-         * The maximum number of scalars to which an alias (or chain of aliases via arrays/objects)
-         * may expand.
+         * The maximum total number of JSON events (values, plus the start and
+         * end of each array and object) that all aliases in a YAML stream may
+         * expand to, including aliases nested in the anchored nodes. Parsing
+         * fails with a {@link jakarta.json.stream.JsonParsingException
+         * JsonParsingException} when the limit is exceeded.
+         * <p>
+         * Defaults to {@link #DEFAULT_MAX_ALIAS_EXPANSION_SIZE}. Set to
+         * {@link Long#MAX_VALUE} to disable the limit, which leaves the parser
+         * open to "billion laughs" (alias bomb) documents.
+         * <p>
+         * This library reads YAML using the event API of snakeyaml or
+         * snakeyaml-engine, so this setting replaces alias and nesting limits of
+         * {@link #LOAD_CONFIG}, such as
+         * {@link org.yaml.snakeyaml.LoaderOptions#setMaxAliasesForCollections(int)
+         * LoaderOptions#setMaxAliasesForCollections}, which have no effect.
+         * <p>
+         * Prior to 0.3.0, this limit was disabled by default, counted only
+         * scalars, and applied to each alias separately rather than to the
+         * stream as a whole.
          *
          * @since 0.1.0
          */
         public static final String LOAD_MAX_ALIAS_EXPANSION_SIZE = "LOAD_MAX_ALIAS_EXPANSION_SIZE";
+
+        /**
+         * Default value of {@link #LOAD_MAX_ALIAS_EXPANSION_SIZE}.
+         *
+         * @since 0.3.0
+         */
+        public static final long DEFAULT_MAX_ALIAS_EXPANSION_SIZE = 100_000L;
 
         /**
          * Requires snakeyaml-engine, not supported with snakeyaml.

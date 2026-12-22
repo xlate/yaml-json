@@ -109,8 +109,8 @@ class YamlParserFactory implements JsonParserFactory, SettingsBuilder {
                 ? org.snakeyaml.engine.v2.api.YamlUnicodeReader::new
                 : org.yaml.snakeyaml.reader.UnicodeReader::new;
 
-        // Ensure this property is always set, defaulting to Long.MAX_VALUE
-        replace(this.properties, Yaml.Settings.LOAD_MAX_ALIAS_EXPANSION_SIZE, Long::valueOf, Long.MAX_VALUE);
+        // Ensure this property is always set, defaulting to a limit that guards against "billion laughs" documents
+        replace(this.properties, Yaml.Settings.LOAD_MAX_ALIAS_EXPANSION_SIZE, Long::valueOf, Yaml.Settings.DEFAULT_MAX_ALIAS_EXPANSION_SIZE);
     }
 
     YamlParser<?, ?> createYamlParser(InputStream stream) { // NOSONAR - ignore use of wildcards

@@ -251,12 +251,16 @@ class YamlParserTest {
 
     @ParameterizedTest
     @MethodSource(VERSIONS_SOURCE)
-    // Test that the "billion laughs" (with only a million) scenario can be parsed without crashing
+    // Test that the "billion laughs" (with only a million) scenario can be parsed without crashing when the limit is disabled
     void testMillionLaughs(String version) throws IOException {
         int laughCount = 0;
 
+        Map<String, Object> properties = Map.of(
+            Yaml.Settings.YAML_VERSION, version,
+            Yaml.Settings.LOAD_MAX_ALIAS_EXPANSION_SIZE, Long.MAX_VALUE);
+
         try (InputStream source = getClass().getResourceAsStream("/million-laughs.yaml");
-                JsonParser parser = createParser(version, source)) {
+                JsonParser parser = createParser(source, properties)) {
             while (parser.hasNext()) {
                 switch (parser.next()) {
                 case VALUE_STRING:
@@ -287,7 +291,8 @@ class YamlParserTest {
             thrown = assertThrows(JsonException.class, () -> readFully(parser));
         }
 
-        assertEquals("Alias 'lol4' expands to too many scalars: 10000", thrown.getMessage());
+        assertTrue(thrown.getMessage().startsWith("Alias 'lol"), thrown.getMessage());
+        assertTrue(thrown.getMessage().contains("expansion exceeds the maximum of 10000 events"), thrown.getMessage());
     }
 
     @ParameterizedTest
