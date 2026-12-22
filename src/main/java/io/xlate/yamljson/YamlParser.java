@@ -18,8 +18,7 @@ package io.xlate.yamljson;
 import java.io.IOException;
 import java.io.Reader;
 import java.math.BigDecimal;
-import java.text.DecimalFormat;
-import java.text.ParsePosition;
+import java.math.BigInteger;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -93,6 +92,15 @@ abstract class YamlParser<E, M> implements JsonParser {
     static final String MSG_RECURSIVE_ALIAS = "Alias '%s' refers to an anchor that is not yet complete (recursive alias)";
     static final String MSG_COMPLEX_KEY = "Complex mapping keys are not supported, found %s";
     static final String MSG_NUMBER_SCALE = "Number scale exceeds the maximum of %d";
+    static final String MSG_NUMBER_LENGTH = "Number length exceeds the maximum of %d characters";
+
+    /**
+     * Maximum length of the text of a parsed number. Converting text to a
+     * {@link BigDecimal} or {@link BigInteger} takes time quadratic in its length,
+     * so very long numbers (e.g. one million digits) take many seconds to parse.
+     * Same default as the {@code jakarta.json.stream.maxBigDecimalLength} setting of Parsson.
+     */
+    static final int MAX_NUMBER_LENGTH = 1100;
 
     /**
      * Maximum absolute {@link BigDecimal#scale() scale} of a parsed number. Larger
@@ -128,8 +136,6 @@ abstract class YamlParser<E, M> implements JsonParser {
     final Deque<NumberType> numberTypeQueue = new ArrayDeque<>();
     final Deque<BigDecimal> numberQueue = new ArrayDeque<>();
 
-    final DecimalFormat decimalParser = new DecimalFormat();
-    final ParsePosition decimalPosition = new ParsePosition(0);
 
     E currentYamlEvent;
     Event currentEvent;
@@ -329,16 +335,10 @@ abstract class YamlParser<E, M> implements JsonParser {
         case OCTAL:
         case INTEGER:
         case HEXADECIMAL:
-            long parsedValue = Long.parseLong(text.substring(numberType.start), numberType.radix);
-            parsed = BigDecimal.valueOf(parsedValue);
+            parsed = new BigDecimal(new BigInteger(text.substring(numberType.start), numberType.radix));
             break;
         case FLOAT:
-            decimalPosition.setIndex(0);
-            decimalParser.setParseBigDecimal(true);
-            if (text.indexOf('e') >= 0) {
-                text = text.replace('e', 'E');
-            }
-            parsed = (BigDecimal) decimalParser.parse(text, decimalPosition);
+            parsed = new BigDecimal(text);
             break;
         default:
             break;
@@ -383,6 +383,10 @@ abstract class YamlParser<E, M> implements JsonParser {
     }
 
     void enqueueNumber(E yamlEvent, Event jsonEvent, NumberType numberType, String value) {
+        if (value.length() > MAX_NUMBER_LENGTH) {
+            throw new JsonParsingException(String.format(MSG_NUMBER_LENGTH, MAX_NUMBER_LENGTH), getLocation(yamlEvent));
+        }
+
         BigDecimal number = parseNumber(numberType, value);
 
         if (number != null && Math.abs((long) number.scale()) > MAX_NUMBER_SCALE) {

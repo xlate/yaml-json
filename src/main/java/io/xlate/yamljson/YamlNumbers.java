@@ -33,104 +33,71 @@ final class YamlNumbers {
         return YamlParser.VALUES_INFINITY.contains(dataText) || YamlParser.VALUES_NAN.contains(dataText);
     }
 
+    /**
+     * Matches the YAML 1.2 Core Schema integer pattern {@code [-+]?[0-9]+}.
+     */
     static boolean isInteger(String dataText) {
-        final int start;
+        final int start = skipSign(dataText, 0);
+        final int digits = countDigits(dataText, start);
+        return digits > 0 && start + digits == dataText.length();
+    }
 
-        switch (dataText.charAt(0)) {
-        case '-':
-        case '+':
-            start = 1;
-            break;
-        default:
-            start = 0;
-            break;
+    /**
+     * Matches the YAML 1.2 Core Schema float pattern
+     * {@code [-+]?(\.[0-9]+|[0-9]+(\.[0-9]*)?)([eE][-+]?[0-9]+)?}.
+     */
+    static boolean isFloat(CharSequence value) {
+        final int length = value.length();
+        int i = skipSign(value, 0);
+
+        final int integerDigits = countDigits(value, i);
+        i += integerDigits;
+
+        int fractionDigits = 0;
+
+        if (i < length && value.charAt(i) == '.') {
+            fractionDigits = countDigits(value, ++i);
+            i += fractionDigits;
         }
 
-        final int length = dataText.length();
+        if (integerDigits == 0 && fractionDigits == 0) {
+            return false;
+        }
 
-        for (int i = start; i < length; i++) {
-            switch (dataText.charAt(i)) {
-            case '0':
-            case '1':
-            case '2':
-            case '3':
-            case '4':
-            case '5':
-            case '6':
-            case '7':
-            case '8':
-            case '9':
-                break;
-            default:
+        if (i < length && (value.charAt(i) == 'e' || value.charAt(i) == 'E')) {
+            i = skipSign(value, i + 1);
+            final int exponentDigits = countDigits(value, i);
+
+            if (exponentDigits == 0) {
                 return false;
             }
+
+            i += exponentDigits;
         }
 
-        return true;
+        return i == length;
     }
 
-    static boolean isFloat(CharSequence value) {
-        int length = value.length();
+    private static int skipSign(CharSequence value, int index) {
+        if (index < value.length()) {
+            final char c = value.charAt(index);
 
-        int dec = 0;
-        int exp = 0;
-        boolean invalid = false;
-
-        for (int i = 0, m = length; i < m && !invalid; i++) {
-            switch (value.charAt(i)) {
-            case '0':
-            case '1':
-            case '2':
-            case '3':
-            case '4':
-            case '5':
-            case '6':
-            case '7':
-            case '8':
-            case '9':
-                break;
-
-            case 'e':
-            case 'E':
-                length--;
-
-                if (++exp > 1) {
-                    invalid = true;
-                }
-                break;
-
-            case '+':
-            case '-':
-                length--;
-                invalid = !validSign(i, value);
-                break;
-
-            case '.':
-                length--;
-                invalid = !validDecimalSymbol(++dec, exp);
-                break;
-
-            default:
-                invalid = true;
-                break;
+            if (c == '-' || c == '+') {
+                return index + 1;
             }
         }
-
-        return !invalid;
+        return index;
     }
 
-    static boolean validSign(int currentIndex, CharSequence value) {
-        if (currentIndex == 0) {
-            return true;
+    private static int countDigits(CharSequence value, int index) {
+        final int length = value.length();
+        int i = index;
+
+        while (i < length && value.charAt(i) >= '0' && value.charAt(i) <= '9') {
+            i++;
         }
 
-        final char previousChar = value.charAt(currentIndex - 1);
-
-        return previousChar == 'e' || previousChar == 'E';
-    }
-
-    static boolean validDecimalSymbol(int decimalCount, int exponentCount) {
-        return !(decimalCount > 1 || exponentCount > 0);
+        return i - index;
     }
 
     static boolean isOctal(String dataText) {

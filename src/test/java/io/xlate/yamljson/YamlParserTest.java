@@ -31,6 +31,7 @@ import java.io.InputStream;
 import java.io.Reader;
 import java.io.StringReader;
 import java.math.BigDecimal;
+import java.util.Locale;
 import java.util.Map;
 
 import jakarta.json.Json;
@@ -76,6 +77,13 @@ class YamlParserTest {
         "Test leading float, ---%nkey: .101%n  , 3, false, 0.101",
         "Test (E)xp float  , ---%nkey: -1E-5%n, 3, false, -0.00001",
         "Test (e)xp float  , ---%nkey: -1e-5%n, 3, false, -0.00001",
+        "Test trailing dot , ---%nkey: 1.%n   , 3, true, 1",
+        "Test signed dot   , ---%nkey: +.5%n  , 3, false, 0.5",
+        "Test frac exp     , ---%nkey: 1.5e3%n, 3, false, 1.5e3",
+        "Test 2^64 integer , ---%nkey: 18446744073709551616%n, 3, true, 18446744073709551616",
+        "Test 2^64 negative, ---%nkey: -18446744073709551616%n, 3, true, -18446744073709551616",
+        "Test 2^64 hex     , ---%nkey: 0x10000000000000000%n, 3, true, 18446744073709551616",
+        "Test 2^64 octal   , ---%nkey: 0o2000000000000000000000%n, 3, true, 18446744073709551616",
     })
     void testFiniteNumbers(String label, String yaml, int nextCalls, boolean integral, BigDecimal expected) {
         testEachVersion(version -> {
@@ -97,6 +105,47 @@ class YamlParserTest {
                 assertEquals(expected.intValue(), parser.getInt());
             }
         });
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "+", ".", "+.", "-.", "1e", "1e+", "1.5e", ".e3", "1.2.3", "1e2e3", "1e2.5", "+-1", "1+", "0x", "0o8", "1_000",
+    })
+    void testNumberLikeStrings(String value) {
+        testEachVersion(version -> {
+            try (JsonParser parser = createParser(version, new StringReader("[" + value + "]"))) {
+                assertEquals(Event.START_ARRAY, parser.next());
+                assertEquals(Event.VALUE_STRING, parser.next());
+                assertEquals(value, parser.getString());
+                assertEquals(Event.END_ARRAY, parser.next());
+            }
+        });
+    }
+
+    @ParameterizedTest
+    @MethodSource(VERSIONS_SOURCE)
+    void testNumbersIndependentOfDefaultLocale(String version) {
+        Locale defaultLocale = Locale.getDefault();
+
+        try {
+            Locale.setDefault(Locale.GERMANY);
+
+            try (JsonParser parser = createParser(version, new StringReader("[1.5, 1,000.5, 2e3]"))) {
+                assertEquals(Event.START_ARRAY, parser.next());
+                assertEquals(Event.VALUE_NUMBER, parser.next());
+                assertEquals(new BigDecimal("1.5"), parser.getBigDecimal());
+                // A flow sequence splits on the comma
+                assertEquals(Event.VALUE_NUMBER, parser.next());
+                assertEquals(BigDecimal.ONE, parser.getBigDecimal());
+                assertEquals(Event.VALUE_NUMBER, parser.next());
+                assertEquals(new BigDecimal("000.5"), parser.getBigDecimal());
+                assertEquals(Event.VALUE_NUMBER, parser.next());
+                assertEquals(new BigDecimal("2e3"), parser.getBigDecimal());
+                assertEquals(Event.END_ARRAY, parser.next());
+            }
+        } finally {
+            Locale.setDefault(defaultLocale);
+        }
     }
 
     @ParameterizedTest

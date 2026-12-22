@@ -145,6 +145,18 @@ class YamlSecurityTest {
 
     @ParameterizedTest
     @MethodSource(VERSIONS_SOURCE)
+    void testLongNumberRejected(String version) {
+        String maxLength = "9".repeat(YamlParser.MAX_NUMBER_LENGTH);
+        assertEquals(new java.math.BigDecimal(maxLength),
+                read(version, "[" + maxLength + "]").asJsonArray().getJsonNumber(0).bigDecimalValue());
+        assertParseFails(version, "[" + maxLength + "9]");
+        assertParseFails(version, "[0." + maxLength + "]");
+        assertParseFails(version, "[0x" + "f".repeat(YamlParser.MAX_NUMBER_LENGTH) + "]");
+        assertParseFails(version, "[" + "9".repeat(1_000_000) + "]");
+    }
+
+    @ParameterizedTest
+    @MethodSource(VERSIONS_SOURCE)
     void testMergeAppliesToOneAliasOnly(String version) {
         JsonObject b = read(version, "a: &a {x: 1}\nb: {<<: *a, c: *a}\n").asJsonObject().getJsonObject("b");
         assertEquals(1, b.getInt("x"));
