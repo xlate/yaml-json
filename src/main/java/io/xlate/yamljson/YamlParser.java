@@ -89,6 +89,7 @@ abstract class YamlParser<E, M> implements JsonParser {
     static final String MSG_INVALID_MERGE_ALIAS = "Unable to expand merge key (<<). Alias '%s' must reference a YAML mapping, but found %s/%s";
     static final String MSG_INVALID_MERGE_VALUE = "Unable to expand merge key (<<). Value must be an alias of a YAML mapping, but found %s";
     static final String MSG_ALIAS_LIMIT = "Alias '%s' expansion exceeds the maximum of %d events";
+    static final String MSG_NESTING_DEPTH = "Nesting depth exceeds the maximum of %d";
     static final String MSG_RECURSIVE_ALIAS = "Alias '%s' refers to an anchor that is not yet complete (recursive alias)";
     static final String MSG_COMPLEX_KEY = "Complex mapping keys are not supported, found %s";
     static final String MSG_NUMBER_SCALE = "Number scale exceeds the maximum of %d";
@@ -128,6 +129,7 @@ abstract class YamlParser<E, M> implements JsonParser {
     final Iterator<E> yamlEvents;
     final Map<String, ?> properties;
     final long maxAliasExpansionSize;
+    final int maxNestingDepth;
 
     final Deque<E> yamlEventQueue = new ArrayDeque<>();
     final Deque<Boolean> aliasExpansionQueue = new ArrayDeque<>();
@@ -143,12 +145,17 @@ abstract class YamlParser<E, M> implements JsonParser {
     String currentValue;
     BigDecimal currentNumber;
 
-    final Boolean[] valueIsKey = new Boolean[200];
+    final List<Boolean> valueIsKey = new ArrayList<>();
     final List<Event> eventStack = new ArrayList<>();
     final List<Boolean> mapMerge = new ArrayList<>();
     int depth = -1;
     final Deque<Anchor<E>> anchorStack = new ArrayDeque<>();
     long totalAliasExpansion = 0;
+    /**
+     * Nesting depth of the JSON events returned by {@link #next()}, including
+     * arrays and objects from alias expansions.
+     */
+    int jsonDepth = 0;
 
     /**
      * The events recorded for an anchored node. Aliases nested in the node are
@@ -239,6 +246,7 @@ abstract class YamlParser<E, M> implements JsonParser {
         this.yamlSource = yamlReader;
         this.properties = properties;
         this.maxAliasExpansionSize = (Long) properties.get(Yaml.Settings.LOAD_MAX_ALIAS_EXPANSION_SIZE);
+        this.maxNestingDepth = (Integer) properties.get(Yaml.Settings.LOAD_MAX_NESTING_DEPTH);
     }
 
     void advanceEvent() {
@@ -251,6 +259,8 @@ abstract class YamlParser<E, M> implements JsonParser {
         if (currentNumberType == NumberType.NONE) {
             currentNumber = null;
         }
+
+        trackJsonDepth();
 
         boolean aliasExpansion = aliasExpansionQueue.remove();
 
@@ -288,6 +298,23 @@ abstract class YamlParser<E, M> implements JsonParser {
         }
 
         advanceEvent();
+    }
+
+    void trackJsonDepth() {
+        switch (currentEvent) {
+        case START_ARRAY:
+        case START_OBJECT:
+            if (++jsonDepth > maxNestingDepth) {
+                throw new JsonParsingException(String.format(MSG_NESTING_DEPTH, maxNestingDepth), getLocation(currentYamlEvent));
+            }
+            break;
+        case END_ARRAY:
+        case END_OBJECT:
+            jsonDepth--;
+            break;
+        default:
+            break;
+        }
     }
 
     /**
@@ -569,21 +596,22 @@ abstract class YamlParser<E, M> implements JsonParser {
     }
 
     Boolean isKeyExpected() {
-        return depth > -1 ? this.valueIsKey[depth] : null;
+        return depth > -1 ? this.valueIsKey.get(depth) : null;
     }
 
     void incrementDepth(Event levelEvent, Boolean keyExpected) {
         if (isKeyExpected() != null) {
-            this.valueIsKey[depth] = Boolean.TRUE;
+            this.valueIsKey.set(depth, Boolean.TRUE);
         }
 
         depth++;
-        this.valueIsKey[depth] = keyExpected;
+        this.valueIsKey.add(depth, keyExpected);
         eventStack.add(depth, levelEvent);
         mapMerge.add(depth, false);
     }
 
     void decrementDepth() {
+        valueIsKey.remove(depth);
         eventStack.remove(depth);
         mapMerge.remove(depth);
         depth--;
@@ -675,7 +703,7 @@ abstract class YamlParser<E, M> implements JsonParser {
             eventFound = enqueueDataElement(yamlEvent, keyExpected);
 
             if (keyExpected != null) {
-                this.valueIsKey[depth] = Boolean.valueOf(!keyExpected);
+                this.valueIsKey.set(depth, Boolean.valueOf(!keyExpected));
             }
 
             break;
@@ -688,7 +716,7 @@ abstract class YamlParser<E, M> implements JsonParser {
             addAnchorMetadata(getAnchor(yamlEvent));
 
             if (keyExpected != null) {
-                this.valueIsKey[depth] = Boolean.valueOf(!keyExpected);
+                this.valueIsKey.set(depth, Boolean.valueOf(!keyExpected));
             }
 
             break;

@@ -127,10 +127,11 @@ public final class Yaml {
          * open to "billion laughs" (alias bomb) documents.
          * <p>
          * This library reads YAML using the event API of snakeyaml or
-         * snakeyaml-engine, so this setting replaces alias and nesting limits of
+         * snakeyaml-engine, so this setting replaces alias limits of
          * {@link #LOAD_CONFIG}, such as
          * {@link org.yaml.snakeyaml.LoaderOptions#setMaxAliasesForCollections(int)
-         * LoaderOptions#setMaxAliasesForCollections}, which have no effect.
+         * LoaderOptions#setMaxAliasesForCollections}, which have no effect. Use
+         * {@link #LOAD_MAX_NESTING_DEPTH} to limit nesting.
          * <p>
          * Prior to 0.3.0, this limit was disabled by default, counted only
          * scalars, and applied to each alias separately rather than to the
@@ -146,6 +147,31 @@ public final class Yaml {
          * @since 0.3.0
          */
         public static final long DEFAULT_MAX_ALIAS_EXPANSION_SIZE = 100_000L;
+
+        /**
+         * Maximum nesting depth of arrays and objects produced by the parser.
+         * The depth of the top-level array or object is 1. Parsing fails with a
+         * {@link jakarta.json.stream.JsonParsingException JsonParsingException}
+         * when the limit is exceeded.
+         * <p>
+         * The limit applies to the JSON events produced, so it includes the
+         * nesting added by aliases. Defaults to
+         * {@link #DEFAULT_MAX_NESTING_DEPTH}.
+         * <p>
+         * Prior to 0.3.0, nesting was limited to about 200 levels and could not
+         * be configured.
+         *
+         * @since 0.3.0
+         */
+        public static final String LOAD_MAX_NESTING_DEPTH = PRE + "LOAD_MAX_NESTING_DEPTH";
+
+        /**
+         * Default value of {@link #LOAD_MAX_NESTING_DEPTH}, the same as the
+         * default {@code jakarta.json.stream.maxDepth} of Parsson.
+         *
+         * @since 0.3.0
+         */
+        public static final int DEFAULT_MAX_NESTING_DEPTH = 1000;
 
         /**
          * Requires snakeyaml-engine, not supported with snakeyaml.
