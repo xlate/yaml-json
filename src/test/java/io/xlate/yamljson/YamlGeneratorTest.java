@@ -19,6 +19,7 @@ import static io.xlate.yamljson.YamlTestHelper.VERSIONS_SOURCE;
 import static io.xlate.yamljson.YamlTestHelper.createGenerator;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static io.xlate.yamljson.YamlTestHelper.createReader;
 
 import java.io.ByteArrayOutputStream;
 import java.io.OutputStream;
@@ -27,7 +28,10 @@ import java.io.Writer;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.Map;
+import java.util.function.Consumer;
 
+import jakarta.json.Json;
+import jakarta.json.JsonValue;
 import jakarta.json.stream.JsonGenerationException;
 import jakarta.json.stream.JsonGenerator;
 import jakarta.json.stream.JsonGeneratorFactory;
@@ -487,5 +491,103 @@ class YamlGeneratorTest {
 
             assertThrows(JsonGenerationException.class, generator::writeEnd);
         }
+    }
+
+    static String generate(String version, Consumer<JsonGenerator> body) {
+        StringWriter writer = new StringWriter();
+
+        try (JsonGenerator generator = createGenerator(version, writer)) {
+            body.accept(generator);
+        }
+
+        return writer.toString();
+    }
+
+    static void assertGenerationFails(String version, Consumer<JsonGenerator> setup, Consumer<JsonGenerator> invalid, String message) {
+        JsonGenerator generator = createGenerator(version, new StringWriter());
+        setup.accept(generator);
+        JsonGenerationException e = assertThrows(JsonGenerationException.class, () -> invalid.accept(generator));
+        assertEquals(message, e.getMessage());
+    }
+
+    @ParameterizedTest
+    @MethodSource(VERSIONS_SOURCE)
+    void testWriteValueInObjectWithoutKeyThrowsException(String version) {
+        String message = YamlGenerator.MSG_VALUE_WITHOUT_KEY;
+        assertGenerationFails(version, JsonGenerator::writeStartObject, g -> g.write("value"), message);
+        assertGenerationFails(version, JsonGenerator::writeStartObject, g -> g.write(1), message);
+        assertGenerationFails(version, JsonGenerator::writeStartObject, JsonGenerator::writeNull, message);
+        assertGenerationFails(version, JsonGenerator::writeStartObject, g -> g.write(JsonValue.TRUE), message);
+        assertGenerationFails(version, JsonGenerator::writeStartObject, JsonGenerator::writeStartObject, message);
+        assertGenerationFails(version, JsonGenerator::writeStartObject, JsonGenerator::writeStartArray, message);
+        // The key is used by the first value only
+        assertGenerationFails(version, g -> g.writeStartObject().writeKey("k").write(1), g -> g.write(2), message);
+        assertGenerationFails(version, g -> g.writeStartObject().writeStartArray("k").writeEnd(), g -> g.write(2), message);
+    }
+
+    @ParameterizedTest
+    @MethodSource(VERSIONS_SOURCE)
+    void testKeyWithoutValueThrowsException(String version) {
+        String message = YamlGenerator.MSG_KEY_WITHOUT_VALUE;
+        assertGenerationFails(version, g -> g.writeStartObject().writeKey("a"), g -> g.writeKey("b"), message);
+        assertGenerationFails(version, g -> g.writeStartObject().writeKey("a"), g -> g.write("b", 1), message);
+        assertGenerationFails(version, g -> g.writeStartObject().writeKey("a"), JsonGenerator::writeEnd, message);
+    }
+
+    @ParameterizedTest
+    @MethodSource(VERSIONS_SOURCE)
+    void testSecondRootValueThrowsException(String version) {
+        String message = YamlGenerator.MSG_MULTIPLE_ROOTS;
+        assertGenerationFails(version, g -> g.writeStartArray().writeEnd(), g -> g.write(1), message);
+        assertGenerationFails(version, g -> g.write(1), g -> g.write(2), message);
+        assertGenerationFails(version, g -> g.write("a"), JsonGenerator::writeStartObject, message);
+    }
+
+    @ParameterizedTest
+    @MethodSource(VERSIONS_SOURCE)
+    void testWriteKeyThenValue(String version) {
+        assertEquals("\"a\": 1\n\"b\":\n- true\n\"c\": {}\n", generate(version, g -> g.writeStartObject()
+                .writeKey("a").write(1)
+                .writeKey("b").writeStartArray().write(true).writeEnd()
+                .writeKey("c").writeStartObject().writeEnd()
+                .writeEnd()));
+    }
+
+    @ParameterizedTest
+    @MethodSource(VERSIONS_SOURCE)
+    void testTopLevelScalars(String version) {
+        assertEquals("\"hello\"\n", generate(version, g -> g.write("hello")));
+        assertEquals("1\n", generate(version, g -> g.write(1)));
+        assertEquals("10000000000\n", generate(version, g -> g.write(10_000_000_000L)));
+        assertEquals("1.5\n", generate(version, g -> g.write(1.5)));
+        assertEquals("1E+3\n", generate(version, g -> g.write(new BigDecimal("1E+3"))));
+        assertEquals("12\n", generate(version, g -> g.write(BigInteger.valueOf(12))));
+        assertEquals("true\n", generate(version, g -> g.write(true)));
+        assertEquals("null\n", generate(version, JsonGenerator::writeNull));
+        assertEquals(".inf\n", generate(version, g -> g.write(Double.POSITIVE_INFINITY)));
+        assertEquals("false\n", generate(version, g -> g.write(JsonValue.FALSE)));
+        assertEquals("\"x\"\n", generate(version, g -> g.write(Json.createValue("x"))));
+
+        for (JsonValue value : new JsonValue[] { Json.createValue("hello"), Json.createValue(42), JsonValue.NULL, JsonValue.TRUE }) {
+            String yaml = generate(version, g -> g.write(value));
+            assertEquals(value, createReader(version, new java.io.StringReader(yaml)).readValue());
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource(VERSIONS_SOURCE)
+    void testBigDecimalJsonValueSerializedPlain(String version) {
+        StringWriter writer = new StringWriter();
+        Map<String, ?> config = Map.ofEntries(
+            Map.entry(Yaml.Settings.YAML_VERSION, version),
+            Map.entry(Yaml.Settings.DUMP_WRITE_PLAIN_BIGDECIMAL, true));
+
+        try (JsonGenerator generator = createGenerator(config, writer)) {
+            generator.write(Json.createObjectBuilder()
+                    .add("pi-e19", new BigDecimal("3.141592653589793238E19"))
+                    .build());
+        }
+
+        assertEquals("\"pi-e19\": 31415926535897932380\n", writer.toString());
     }
 }
