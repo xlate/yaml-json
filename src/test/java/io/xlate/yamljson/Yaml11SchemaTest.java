@@ -91,7 +91,7 @@ class Yaml11SchemaTest {
     @ParameterizedTest
     @CsvSource({
         "1_0.5, 10.5", "190:20:30.15, 685230.15", "-1:30.5, -90.5", "6.8523015e+5, 6.8523015e+5",
-        ".5, 0.5", "1., 1", "-1.5E-3, -0.0015", "08, 8",
+        ".5, 0.5", "1., 1", "-1.5E-3, -0.0015", "1e3, 1e3", "-12_0e-1, -12.0", "1.e2, 1e2",
     })
     void testFloats(String value, BigDecimal expected) {
         assertEquals(expected, ((jakarta.json.JsonNumber) read(value)).bigDecimalValue());
@@ -109,7 +109,7 @@ class Yaml11SchemaTest {
 
     @ParameterizedTest
     @ValueSource(strings = {
-        "y", "Y", "n", "N", "0o17", "0b", "0x", "0b12", "09:30", "1:60", "_1", "1e", "1.2.3", "2001-12-14", "'0777'", "\"yes\"",
+        "y", "Y", "n", "N", "08", "089", "-0_9", "0o17", "0b", "0x", "0b12", "09:30", "1:60", "_1", "1e", "1.2.3", "2001-12-14", "'0777'", "\"yes\"",
     })
     void testStrings(String value) {
         JsonValue result = read(value);
