@@ -33,6 +33,7 @@ import java.io.StringReader;
 import java.math.BigDecimal;
 import java.util.Locale;
 import java.util.Map;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.stream.Collectors;
 import java.util.Iterator;
@@ -739,5 +740,165 @@ class YamlParserTest {
             assertThrows(IllegalStateException.class, parser::getObjectStream);
             assertThrows(IllegalStateException.class, parser::getValueStream);
         }
+    }
+
+    static JsonObject readObject(String version, String yaml, Object... settings) {
+        return readValue(version, yaml, settings).asJsonObject();
+    }
+
+    /**
+     * The keys of the mapping that is the value of key {@code name} at the top
+     * level, as reported by the parser's events.
+     */
+    static List<String> streamedKeys(String version, String yaml, String name) {
+        List<String> keys = new ArrayList<>();
+
+        try (JsonParser parser = parser(version, yaml)) {
+            parser.next();
+            while (parser.next() == Event.KEY_NAME) {
+                if (!name.equals(parser.getString())) {
+                    parser.next();
+                    parser.skipObject();
+                    parser.skipArray();
+                    continue;
+                }
+                assertEquals(Event.START_OBJECT, parser.next());
+                int level = 0;
+                Event event;
+                while ((event = parser.next()) != Event.END_OBJECT || level > 0) {
+                    if (event == Event.START_OBJECT || event == Event.START_ARRAY) {
+                        level++;
+                    } else if (event == Event.END_OBJECT || event == Event.END_ARRAY) {
+                        level--;
+                    } else if (event == Event.KEY_NAME && level == 0) {
+                        keys.add(parser.getString());
+                    }
+                }
+                return keys;
+            }
+        }
+
+        return keys;
+    }
+
+    @ParameterizedTest
+    @MethodSource(VERSIONS_SOURCE)
+    void testExplicitKeysOverrideMergedKeys(String version) {
+        String base = "b: &b {a: 1, c: 1}\n";
+        assertEquals(Json.createObjectBuilder().add("a", 2).add("c", 1).build(),
+                readObject(version, base + "m: {<<: *b, a: 2}").getJsonObject("m"));
+        assertEquals(Json.createObjectBuilder().add("a", 2).add("c", 1).build(),
+                readObject(version, base + "m: {a: 2, <<: *b}").getJsonObject("m"));
+        assertEquals(Json.createObjectBuilder().add("a", 2).add("c", 1).build(),
+                readObject(version, base + "m:\n  a: 2\n  <<: *b\n").getJsonObject("m"));
+        // A key written as an alias after the merge key
+        assertEquals(5, readObject(version, base + "m: {<<: *b, x: &k a, *k : 5}").getJsonObject("m").getInt("a"));
+        // The parser reports each key once, the merged entries where the merge key is written
+        assertEquals(List.of("a", "c"), streamedKeys(version, base + "m: {a: 2, <<: *b}", "m"));
+        assertEquals(List.of("c", "a"), streamedKeys(version, base + "m: {<<: *b, a: 2}", "m"));
+    }
+
+    @ParameterizedTest
+    @MethodSource(VERSIONS_SOURCE)
+    void testMergeSequence(String version) {
+        String bases = "b: &b {a: 1, x: 1}\nc: &c {a: 3, y: 3}\n";
+        // Earlier mappings take precedence over later ones
+        assertEquals(Json.createObjectBuilder().add("a", 1).add("x", 1).add("y", 3).build(),
+                readObject(version, bases + "m: {<<: [*b, *c]}").getJsonObject("m"));
+        assertEquals(Json.createObjectBuilder().add("a", 3).add("y", 3).add("x", 1).build(),
+                readObject(version, bases + "m: {<<: [*c, *b]}").getJsonObject("m"));
+        assertEquals(Json.createObjectBuilder().add("y", 0).add("a", 1).add("x", 1).add("z", 0).build(),
+                readObject(version, bases + "m:\n  y: 0\n  <<:\n  - *b\n  - *c\n  z: 0\n").getJsonObject("m"));
+        assertEquals(List.of("a", "x", "y"), streamedKeys(version, bases + "m: {<<: [*b, *c]}", "m"));
+        assertEquals(JsonValue.EMPTY_JSON_OBJECT, readObject(version, "m: {<<: []}").getJsonObject("m"));
+        // Repeated merge keys behave the same as a sequence
+        assertEquals(1, readObject(version, bases + "m: {<<: *b, <<: *c}").getJsonObject("m").getInt("a"));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+        "m: {<<: [*b, 1]}         | " + YamlParser.MSG_INVALID_MERGE_SEQUENCE + " | Scalar",
+        "m: {<<: [*b, [*b]]}      | " + YamlParser.MSG_INVALID_MERGE_SEQUENCE + " | SequenceStart",
+        "m: {<<: [*b, {x: 1}]}    | " + YamlParser.MSG_INVALID_MERGE_SEQUENCE + " | MappingStart",
+        "m: {<<: [*b, *s]}        | " + YamlParser.MSG_INVALID_MERGE_ALIAS + "    | s",
+        "m: {<<: &q [*b]}         | " + YamlParser.MSG_MERGE_SEQUENCE_ANCHOR + "  | ",
+    })
+    void testInvalidMergeSequence(String yaml, String message, String detail) {
+        testEachVersion(version -> {
+            try (JsonParser parser = parser(version, "b: &b {a: 1}\ns: &s str\n" + yaml)) {
+                JsonParsingException e = assertThrows(JsonParsingException.class, () -> readFully(parser));
+                assertEquals(String.format(message, detail, "Scalar", "Scalar"), e.getMessage());
+            }
+        });
+    }
+
+    @ParameterizedTest
+    @MethodSource(VERSIONS_SOURCE)
+    void testMergedAnchorExpandedLater(String version) {
+        JsonObject value = readObject(version, ""
+                + "b: &b {a: 1, z: 1}\n"
+                + "m: &m {a: 2, <<: *b}\n"
+                + "y: *m\n"
+                + "n: {<<: *m, z: 9}\n"
+                + "o: {z: 8, <<: *m}\n"
+                + "list: &l [*m]\n"
+                + "p: *l\n");
+
+        JsonObject m = Json.createObjectBuilder().add("a", 2).add("z", 1).build();
+        assertEquals(m, value.getJsonObject("m"));
+        assertEquals(m, value.getJsonObject("y"));
+        assertEquals(Json.createObjectBuilder().add("a", 2).add("z", 9).build(), value.getJsonObject("n"));
+        assertEquals(Json.createObjectBuilder().add("z", 8).add("a", 2).build(), value.getJsonObject("o"));
+        assertEquals(m, value.getJsonArray("p").getJsonObject(0));
+        assertEquals(List.of("a", "z"), streamedKeys(version, "b: &b {a: 1, z: 1}\nm: &m {a: 2, <<: *b}\ny: *m\n", "y"));
+    }
+
+    @ParameterizedTest
+    @MethodSource(VERSIONS_SOURCE)
+    void testNestedMerges(String version) {
+        JsonObject value = readObject(version, ""
+                + "b: &b {a: {deep: 1}, c: 2}\n"
+                + "m: {c: 3, <<: *b, d: {<<: *b, a: 0}, a: 4}\n"
+                + "e: &e {}\n"
+                + "n: {<<: *e, k: 1}\n");
+
+        assertEquals(Json.createObjectBuilder()
+                .add("c", 3)
+                .add("d", Json.createObjectBuilder().add("c", 2).add("a", 0))
+                .add("a", 4)
+                .build(), value.getJsonObject("m"));
+        assertEquals(Json.createObjectBuilder().add("k", 1).build(), value.getJsonObject("n"));
+    }
+
+    @ParameterizedTest
+    @MethodSource(VERSIONS_SOURCE)
+    void testMergeChain(String version) {
+        StringBuilder yaml = new StringBuilder("a0: &a0 {k: 0, x: 0}\n");
+        int length = 5000;
+        for (int i = 1; i <= length; i++) {
+            yaml.append('a').append(i).append(": &a").append(i).append(" {<<: *a").append(i - 1).append("}\n");
+        }
+        yaml.append("last: {<<: *a").append(length).append(", x: 1}\n");
+
+        // Expanding the last anchor nests 5000 merges: not limited by the call stack
+        JsonObject last = readObject(version, yaml.toString()).getJsonObject("last");
+        assertEquals(Json.createObjectBuilder().add("k", 0).add("x", 1).build(), last);
+    }
+
+    @ParameterizedTest
+    @MethodSource(VERSIONS_SOURCE)
+    void testMergesWithDuplicateKeysRejected(String version) {
+        Object[] reject = { Yaml.Settings.LOAD_ALLOW_DUPLICATE_KEYS, false };
+        String bases = "b: &b {a: 1}\nc: &c {a: 3}\n";
+        assertEquals(2, readObject(version, bases + "m: {a: 2, <<: *b}", reject).getJsonObject("m").getInt("a"));
+        assertEquals(1, readObject(version, bases + "m: {<<: [*b, *c]}", reject).getJsonObject("m").getInt("a"));
+        assertDuplicateKey(version, bases + "m: {a: 2, <<: *b, a: 3}", "a");
+    }
+
+    @ParameterizedTest
+    @MethodSource(VERSIONS_SOURCE)
+    void testAliasKeyInExpandedAnchor(String version) {
+        JsonObject value = readObject(version, "x: &k a\nm: &m {*k : 1}\ny: *m\n");
+        assertEquals(Json.createObjectBuilder().add("a", 1).build(), value.getJsonObject("y"));
     }
 }

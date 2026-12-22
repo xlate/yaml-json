@@ -95,6 +95,8 @@ abstract class YamlParser<E, M> implements JsonParser {
     static final String MSG_UNEXPECTED = "Unexpected jsonEvent reached parsing YAML: ";
     static final String MSG_INVALID_MERGE_ALIAS = "Unable to expand merge key (<<). Alias '%s' must reference a YAML mapping, but found %s/%s";
     static final String MSG_INVALID_MERGE_VALUE = "Unable to expand merge key (<<). Value must be an alias of a YAML mapping, but found %s";
+    static final String MSG_INVALID_MERGE_SEQUENCE = "Unable to expand merge key (<<). A sequence value must contain only aliases of YAML mappings, but found %s";
+    static final String MSG_MERGE_SEQUENCE_ANCHOR = "Unable to expand merge key (<<). An anchor on a sequence of merged mappings is not supported";
     static final String MSG_ALIAS_LIMIT = "Alias '%s' expansion exceeds the maximum of %d events";
     static final String MSG_DUPLICATE_KEY = "Duplicate key '%s' in mapping";
     static final String MSG_NESTING_DEPTH = "Nesting depth exceeds the maximum of %d";
@@ -158,11 +160,24 @@ abstract class YamlParser<E, M> implements JsonParser {
     final List<Event> eventStack = new ArrayList<>();
     final List<Boolean> mapMerge = new ArrayList<>();
     /**
-     * Keys written in each open YAML mapping, when duplicate keys are not
-     * allowed. The entry for a sequence (or every entry, when duplicates are
-     * allowed) is null.
+     * Keys written in each open YAML mapping. The entry for a sequence is null.
      */
     final List<Set<String>> mappingKeys = new ArrayList<>();
+    /**
+     * For each open YAML mapping with a merge key (<<), the keys that a merge
+     * may not add: those written in the mapping and those added by earlier
+     * merges. Null for other mappings and for sequences.
+     */
+    final List<Set<String>> mergeExcludedKeys = new ArrayList<>();
+    /**
+     * True within a sequence of aliases that is the value of a merge key.
+     */
+    boolean mergeSequence = false;
+    /**
+     * YAML events read ahead by {@link #keysAhead(int)}, to be processed before
+     * any further events from {@link #yamlEvents}.
+     */
+    final Deque<E> yamlLookahead = new ArrayDeque<>();
     int depth = -1;
     final Deque<Anchor<E>> anchorStack = new ArrayDeque<>();
     long totalAliasExpansion = 0;
@@ -231,11 +246,90 @@ abstract class YamlParser<E, M> implements JsonParser {
     static class AnchoredAliasEvent<E> extends AnchoredEvent<E> {
         final Anchor<E> target;
         final boolean merge;
+        /**
+         * For a merge, the keys of the target mapping not to merge, because the
+         * mapping already has them. Null when not a merge.
+         */
+        final Set<String> excludedKeys;
 
-        AnchoredAliasEvent(E yamlEvent, Anchor<E> target, boolean merge) {
+        AnchoredAliasEvent(E yamlEvent, Anchor<E> target, boolean merge, Set<String> excludedKeys) {
             super(yamlEvent);
             this.target = target;
             this.merge = merge;
+            this.excludedKeys = excludedKeys;
+        }
+    }
+
+    /**
+     * Progress through the events of one anchor during {@link YamlParser#expand}.
+     * For a merge, the frame's top level holds the entries of the merged
+     * mapping, and entries with an excluded key are skipped.
+     */
+    static final class ExpansionFrame<E> {
+        final Iterator<AnchoredEvent<E>> events;
+        /**
+         * Keys to skip at the top level of a merged mapping. Null when the frame
+         * is not a merge.
+         */
+        final Set<String> excludedKeys;
+        int level = 0;
+        boolean skipValue = false;
+        int skipLevel = 0;
+
+        ExpansionFrame(List<AnchoredEvent<E>> events, Set<String> excludedKeys) {
+            this.events = events.iterator();
+            this.excludedKeys = excludedKeys;
+        }
+
+        boolean isMergeTopLevel() {
+            return excludedKeys != null && level == 0;
+        }
+
+        /**
+         * Consume the event if it is part of the value of a skipped entry.
+         */
+        boolean skip(AnchoredEvent<E> event) {
+            if (skipLevel > 0) {
+                skipLevel += nesting(event);
+                return true;
+            }
+            if (skipValue) {
+                skipValue = false;
+                skipLevel = nesting(event);
+                return true;
+            }
+            return false;
+        }
+
+        /**
+         * Consume the event if it is an excluded key, along with its value.
+         */
+        boolean exclude(AnchoredDataEvent<E> event) {
+            if (isMergeTopLevel() && event.jsonEvent == Event.KEY_NAME && excludedKeys.contains(event.value)) {
+                skipValue = true;
+                return true;
+            }
+            return false;
+        }
+
+        void track(AnchoredDataEvent<E> event) {
+            level += nesting(event);
+        }
+
+        static int nesting(AnchoredEvent<?> event) {
+            if (event instanceof AnchoredDataEvent) {
+                switch (((AnchoredDataEvent<?>) event).jsonEvent) {
+                case START_ARRAY:
+                case START_OBJECT:
+                    return 1;
+                case END_ARRAY:
+                case END_OBJECT:
+                    return -1;
+                default:
+                    break;
+                }
+            }
+            return 0;
         }
     }
 
@@ -294,16 +388,31 @@ abstract class YamlParser<E, M> implements JsonParser {
 
         Anchor<E> target = anchors.get(alias);
         boolean merge = depth > -1 && Boolean.TRUE.equals(mapMerge.get(depth));
+        Set<String> excludedKeys = null;
 
         if (merge) {
-            // The merge key applies to this alias only
-            mapMerge.set(depth, false);
+            if (!mergeSequence) {
+                // The merge key applies to this alias only
+                mapMerge.set(depth, false);
+            }
+            excludedKeys = currentMergeExcludedKeys();
         }
 
-        addAnchoredEvent(new AnchoredAliasEvent<>(currentYamlEvent, target, merge), target.sizeToExpand(merge));
+        if (currentEvent == Event.KEY_NAME) {
+            // An alias used as a key is recorded as the key it stands for
+            String key = ((AnchoredDataEvent<E>) target.events.get(0)).value;
+            addAnchoredEvent(new AnchoredDataEvent<>(currentYamlEvent, Event.KEY_NAME, key, NumberType.NONE, UNSET_NUMBER), 1);
+        } else {
+            addAnchoredEvent(new AnchoredAliasEvent<>(currentYamlEvent, target, merge, excludedKeys), target.sizeToExpand(merge));
+        }
 
         Event jsonEventOverride = currentEvent != Event.VALUE_NULL ? currentEvent : null;
-        List<AnchoredDataEvent<E>> expanded = expand(target, merge);
+        List<AnchoredDataEvent<E>> expanded = expand(target, merge, excludedKeys);
+
+        if (merge) {
+            addMergedKeys(expanded);
+        }
+
         ListIterator<AnchoredDataEvent<E>> iterator = expanded.listIterator(expanded.size());
 
         /*
@@ -311,6 +420,11 @@ abstract class YamlParser<E, M> implements JsonParser {
          **/
         while (iterator.hasPrevious()) {
             enqueue(iterator.previous(), jsonEventOverride);
+        }
+
+        if (jsonEventQueue.isEmpty()) {
+            // Nothing to merge: the mapping's next key or end is still to be read
+            fillQueues();
         }
 
         advanceEvent();
@@ -337,30 +451,194 @@ abstract class YamlParser<E, M> implements JsonParser {
      * Flatten the events of an anchor, replacing nested aliases with the events
      * of the anchors they refer to. Uses an explicit stack rather than recursion
      * so that long chains of aliases do not overflow the call stack.
+     * <p>
+     * For a merge, only the entries of the mapping are expanded, without those
+     * whose key is in {@code excludedKeys}.
      */
-    List<AnchoredDataEvent<E>> expand(Anchor<E> anchor, boolean merge) {
+    List<AnchoredDataEvent<E>> expand(Anchor<E> anchor, boolean merge, Set<String> excludedKeys) {
         List<AnchoredDataEvent<E>> result = new ArrayList<>();
-        Deque<Iterator<AnchoredEvent<E>>> stack = new ArrayDeque<>();
-        stack.push(anchor.eventsToExpand(merge).iterator());
+        Deque<ExpansionFrame<E>> stack = new ArrayDeque<>();
+        stack.push(new ExpansionFrame<>(anchor.eventsToExpand(merge), merge ? excludedKeys : null));
 
         while (!stack.isEmpty()) {
-            Iterator<AnchoredEvent<E>> iterator = stack.peek();
+            ExpansionFrame<E> frame = stack.peek();
 
-            if (!iterator.hasNext()) {
+            if (!frame.events.hasNext()) {
                 stack.pop();
-            } else {
-                AnchoredEvent<E> event = iterator.next();
+                continue;
+            }
 
-                if (event instanceof AnchoredAliasEvent) {
-                    AnchoredAliasEvent<E> aliasEvent = (AnchoredAliasEvent<E>) event;
-                    stack.push(aliasEvent.target.eventsToExpand(aliasEvent.merge).iterator());
-                } else {
-                    result.add((AnchoredDataEvent<E>) event);
+            AnchoredEvent<E> event = frame.events.next();
+
+            if (frame.skip(event)) {
+                continue;
+            }
+
+            if (event instanceof AnchoredAliasEvent) {
+                AnchoredAliasEvent<E> aliasEvent = (AnchoredAliasEvent<E>) event;
+                Set<String> excluded = null;
+
+                if (aliasEvent.merge) {
+                    // A merge within a merged mapping adds entries to the same mapping
+                    excluded = frame.isMergeTopLevel()
+                            ? union(aliasEvent.excludedKeys, frame.excludedKeys)
+                            : aliasEvent.excludedKeys;
+                }
+
+                stack.push(new ExpansionFrame<>(aliasEvent.target.eventsToExpand(aliasEvent.merge), excluded));
+            } else {
+                AnchoredDataEvent<E> dataEvent = (AnchoredDataEvent<E>) event;
+
+                if (!frame.exclude(dataEvent)) {
+                    frame.track(dataEvent);
+                    result.add(dataEvent);
                 }
             }
         }
 
         return result;
+    }
+
+    static Set<String> union(Set<String> a, Set<String> b) {
+        if (b.isEmpty()) {
+            return a;
+        }
+        if (a.isEmpty()) {
+            return b;
+        }
+        Set<String> result = new HashSet<>(a);
+        result.addAll(b);
+        return result;
+    }
+
+    /**
+     * The keys that a merge into the current mapping may not add. On the first
+     * merge into a mapping, reads ahead to the end of the mapping to find the
+     * keys written after the merge key.
+     */
+    Set<String> currentMergeExcludedKeys() {
+        Set<String> excluded = mergeExcludedKeys.get(depth);
+
+        if (excluded == null) {
+            excluded = new HashSet<>(mappingKeys.get(depth));
+            excluded.addAll(keysAhead(mergeSequence ? 1 : 0));
+            mergeExcludedKeys.set(depth, excluded);
+        }
+
+        return Set.copyOf(excluded);
+    }
+
+    /**
+     * Record the keys added by a merge, so that later merges into the same
+     * mapping do not replace them.
+     */
+    void addMergedKeys(List<AnchoredDataEvent<E>> merged) {
+        Set<String> excluded = mergeExcludedKeys.get(depth);
+        int level = 0;
+
+        for (AnchoredDataEvent<E> event : merged) {
+            if (level == 0 && event.jsonEvent == Event.KEY_NAME) {
+                excluded.add(event.value);
+            }
+            level += ExpansionFrame.nesting(event);
+        }
+    }
+
+    /**
+     * Read ahead to the end of the current mapping and return the keys written
+     * in it, excluding merge keys. The events read are kept to be processed
+     * next.
+     *
+     * @param initialLevel 1 when reading from within a sequence of merged
+     *                     aliases, otherwise 0 (a key is expected next)
+     */
+    Set<String> keysAhead(int initialLevel) {
+        Set<String> keys = new HashSet<>();
+        List<E> scanned = new ArrayList<>();
+        Map<String, String> scalarAnchors = new HashMap<>();
+
+        try {
+            readYaml(() -> {
+                int level = initialLevel;
+                boolean keyExpected = initialLevel == 0;
+
+                while (hasNextYamlEvent()) {
+                    E event = nextYamlEvent();
+                    scanned.add(event);
+                    String eventId = getEventId(event);
+                    boolean collectionStart = MAPPING_START.equals(eventId) || SEQUENCE_START.equals(eventId);
+
+                    if (collectionStart || SCALAR.equals(eventId)) {
+                        String anchor = getAnchor(event);
+
+                        if (anchor != null) {
+                            // Only an anchored scalar may be used as a key
+                            scalarAnchors.put(anchor, collectionStart ? null : getValue(event));
+                        }
+                    }
+
+                    if (collectionStart) {
+                        level++;
+                    } else if (MAPPING_END.equals(eventId) || SEQUENCE_END.equals(eventId)) {
+                        if (level == 0) {
+                            return; // End of the current mapping
+                        }
+                        if (--level == 0) {
+                            keyExpected = !keyExpected;
+                        }
+                    } else if (level == 0 && (SCALAR.equals(eventId) || ALIAS.equals(eventId))) {
+                        if (keyExpected) {
+                            addKeyAhead(keys, event, eventId, scalarAnchors);
+                        }
+                        keyExpected = !keyExpected;
+                    } else if (!SCALAR.equals(eventId) && !ALIAS.equals(eventId)) {
+                        return; // End of document or stream: invalid YAML, reported when read
+                    }
+                }
+            });
+        } finally {
+            for (int i = scanned.size() - 1; i >= 0; i--) {
+                yamlLookahead.addFirst(scanned.get(i));
+            }
+        }
+
+        return keys;
+    }
+
+    void addKeyAhead(Set<String> keys, E event, String eventId, Map<String, String> scalarAnchors) {
+        String key = null;
+
+        if (SCALAR.equals(eventId)) {
+            key = getValue(event);
+
+            if (MERGE_KEY.equals(key) && isPlain(event)) {
+                key = null;
+            }
+        } else {
+            String alias = getAlias(event);
+
+            if (scalarAnchors.containsKey(alias)) {
+                key = scalarAnchors.get(alias);
+            } else {
+                Anchor<E> target = anchors.get(alias);
+
+                if (target != null && target.events.size() == 1) {
+                    key = ((AnchoredDataEvent<E>) target.events.get(0)).value;
+                }
+            }
+        }
+
+        if (key != null) {
+            keys.add(key);
+        }
+    }
+
+    boolean hasNextYamlEvent() {
+        return !yamlLookahead.isEmpty() || yamlEvents.hasNext();
+    }
+
+    E nextYamlEvent() {
+        return yamlLookahead.isEmpty() ? yamlEvents.next() : yamlLookahead.removeFirst();
     }
 
     void addAnchoredEvent(AnchoredEvent<E> event, long expandedSize) {
@@ -553,7 +831,7 @@ abstract class YamlParser<E, M> implements JsonParser {
                 mapMerge.set(depth, true);
                 return false;
             }
-            assertUniqueKey(yamlEvent, dataText);
+            addKey(yamlEvent, dataText);
             enqueueString(yamlEvent, Event.KEY_NAME, dataText);
         } else if (isPlain(yamlEvent)) {
             if (dataText.isEmpty()) {
@@ -585,7 +863,7 @@ abstract class YamlParser<E, M> implements JsonParser {
                 throw new IllegalStateException("Expected key but found alias of non-scalar anchor");
             }
 
-            assertUniqueKey(yamlEvent, ((AnchoredDataEvent<E>) target.events.get(0)).value);
+            addKey(yamlEvent, ((AnchoredDataEvent<E>) target.events.get(0)).value);
 
             // Enqueue the alias event, specifying that the JSON event is KEY_NAME
             enqueue(yamlEvent, Event.KEY_NAME, NumberType.NONE, "", UNSET_NUMBER);
@@ -627,25 +905,25 @@ abstract class YamlParser<E, M> implements JsonParser {
         this.valueIsKey.add(depth, keyExpected);
         eventStack.add(depth, levelEvent);
         mapMerge.add(depth, false);
-        mappingKeys.add(depth, allowDuplicateKeys || levelEvent != Event.START_OBJECT ? null : new HashSet<>());
+        mappingKeys.add(depth, levelEvent == Event.START_OBJECT ? new HashSet<>() : null);
+        mergeExcludedKeys.add(depth, null);
     }
 
     /**
-     * Reject a key written in the YAML when it is already present in the current
-     * mapping and duplicate keys are not allowed. Keys from merges and from the
-     * expansion of aliased mappings are not passed here: they were checked
-     * where they were written.
+     * Record a key written in the YAML, rejecting it when it is already present
+     * in the current mapping and duplicate keys are not allowed. Keys from merges
+     * and from the expansion of aliased mappings are not passed here: they were
+     * checked where they were written.
      */
-    void assertUniqueKey(E yamlEvent, String key) {
-        Set<String> keys = mappingKeys.get(depth);
-
-        if (keys != null && !keys.add(key)) {
+    void addKey(E yamlEvent, String key) {
+        if (!mappingKeys.get(depth).add(key) && !allowDuplicateKeys) {
             throw new JsonParsingException(String.format(MSG_DUPLICATE_KEY, key), getLocation(yamlEvent));
         }
     }
 
     void decrementDepth() {
         mappingKeys.remove(depth);
+        mergeExcludedKeys.remove(depth);
         valueIsKey.remove(depth);
         eventStack.remove(depth);
         mapMerge.remove(depth);
@@ -689,7 +967,11 @@ abstract class YamlParser<E, M> implements JsonParser {
             if (collectionStart) {
                 throw new JsonParsingException(String.format(MSG_COMPLEX_KEY, eventId), getLocation(yamlEvent));
             }
-        } else if (Boolean.TRUE.equals(mapMerge.get(depth)) && (collectionStart || SCALAR.equals(eventId))) {
+        } else if (mergeSequence) {
+            if (!ALIAS.equals(eventId) && !SEQUENCE_END.equals(eventId)) {
+                throw new JsonParsingException(String.format(MSG_INVALID_MERGE_SEQUENCE, eventId), getLocation(yamlEvent));
+            }
+        } else if (Boolean.TRUE.equals(mapMerge.get(depth)) && (MAPPING_START.equals(eventId) || SCALAR.equals(eventId))) {
             throw new JsonParsingException(String.format(MSG_INVALID_MERGE_VALUE, eventId), getLocation(yamlEvent));
         }
     }
@@ -709,12 +991,28 @@ abstract class YamlParser<E, M> implements JsonParser {
             break;
 
         case SEQUENCE_START:
+            if (Boolean.FALSE.equals(isKeyExpected()) && Boolean.TRUE.equals(mapMerge.get(depth))) {
+                // A sequence of aliases to merge, in order of precedence. It has no JSON events.
+                if (getAnchor(yamlEvent) != null) {
+                    throw new JsonParsingException(MSG_MERGE_SEQUENCE_ANCHOR, getLocation(yamlEvent));
+                }
+                mergeSequence = true;
+                eventFound = false;
+                break;
+            }
             addAnchorMetadata(getAnchor(yamlEvent));
             incrementDepth(Event.START_ARRAY, null);
             enqueue(yamlEvent, Event.START_ARRAY, NumberType.NONE, "", UNSET_NUMBER);
             break;
 
         case SEQUENCE_END:
+            if (mergeSequence) {
+                mergeSequence = false;
+                mapMerge.set(depth, false);
+                valueIsKey.set(depth, Boolean.TRUE);
+                eventFound = false;
+                break;
+            }
             enqueue(yamlEvent, Event.END_ARRAY, NumberType.NONE, "", UNSET_NUMBER);
             decrementDepth();
             removeAnchorMetadata(yamlEvent, Event.END_ARRAY);
@@ -750,7 +1048,7 @@ abstract class YamlParser<E, M> implements JsonParser {
             enqueueAlias(yamlEvent, keyExpected);
             addAnchorMetadata(getAnchor(yamlEvent));
 
-            if (keyExpected != null) {
+            if (keyExpected != null && !mergeSequence) {
                 this.valueIsKey.set(depth, Boolean.valueOf(!keyExpected));
             }
 
@@ -769,14 +1067,24 @@ abstract class YamlParser<E, M> implements JsonParser {
     }
 
     void fillQueues() {
-        try {
-            while (yamlEvents.hasNext() && jsonEventQueue.isEmpty()) {
+        readYaml(() -> {
+            while (hasNextYamlEvent() && jsonEventQueue.isEmpty()) {
                 LOGGER.finer(() -> "eventQueue is empty, calling yamlEvents.next()");
 
-                if (enqueueEvent(yamlEvents.next())) {
+                if (enqueueEvent(nextYamlEvent())) {
                     break;
                 }
             }
+        });
+    }
+
+    /**
+     * Run an operation that reads YAML events, reporting errors from the YAML
+     * library as JSON exceptions.
+     */
+    void readYaml(Runnable operation) {
+        try {
+            operation.run();
         } catch (JsonException je) {
             throw je;
         } catch (Exception re) {
