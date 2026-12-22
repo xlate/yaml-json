@@ -110,8 +110,8 @@ jobs:
         id: app
         uses: actions/create-github-app-token@v3.5.0
         with:
-          app-id: ${{ secrets.APP_ID }}
-          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          app-id: ${{ secrets.PR_TRIAGE_APP_ID }}
+          private-key: ${{ secrets.PR_TRIAGE_APP_PRIVATE_KEY }}
 
       - name: Request review from xlate-admin team
         env:
