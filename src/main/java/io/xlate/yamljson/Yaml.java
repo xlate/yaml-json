@@ -73,12 +73,28 @@ public final class Yaml {
      */
     public static final class Versions {
         /**
-         * Use snakeyaml to parse or generate YAML v1.1
+         * Use snakeyaml to parse or generate YAML v1.1.
+         * <p>
+         * When set explicitly with {@link Settings#YAML_VERSION}, plain
+         * (unquoted) scalars are read with the
+         * <a href="https://yaml.org/type/">YAML 1.1 types</a>, as snakeyaml
+         * resolves them: {@code yes}, {@code no}, {@code on} and {@code off}
+         * are booleans (but not {@code y} and {@code n}); integers may be
+         * binary ({@code 0b101}), octal ({@code 0777}), hexadecimal or base 60
+         * ({@code 190:20:30}); and numbers may contain underscores
+         * ({@code 1_000}). With {@link Settings#DUMP_MINIMIZE_QUOTES}, strings
+         * that would be read as such are quoted. Timestamps are read as
+         * strings.
+         * <p>
+         * Without {@link Settings#YAML_VERSION}, plain scalars are read with the
+         * YAML 1.2 Core Schema, whichever library is used. Prior to 0.3.0, the
+         * YAML 1.2 Core Schema was also used when this version was set.
          */
         public static final String V1_1 = "v1.1";
 
         /**
-         * Use snakeyaml-engine to parse or generate YAML v1.2
+         * Use snakeyaml-engine to parse or generate YAML v1.2. Plain scalars are
+         * read with the YAML 1.2 Core Schema.
          */
         public static final String V1_2 = "v1.2";
 

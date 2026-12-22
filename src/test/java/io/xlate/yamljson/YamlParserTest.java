@@ -93,6 +93,9 @@ class YamlParserTest {
     })
     void testFiniteNumbers(String label, String yaml, int nextCalls, boolean integral, BigDecimal expected) {
         testEachVersion(version -> {
+            if (yaml.contains("0o") && YamlTestHelper.readsYaml11Types(version)) {
+                return; // The YAML 1.2 octal syntax is a string in YAML 1.1, see Yaml11SchemaTest
+            }
             try (JsonParser parser = createParser(version, new StringReader(String.format(yaml)))) {
                 Event event = seekEvent(parser, nextCalls);
                 assertEquals(Event.VALUE_NUMBER, event);
@@ -119,6 +122,9 @@ class YamlParserTest {
     })
     void testNumberLikeStrings(String value) {
         testEachVersion(version -> {
+            if (Yaml11Scalars.isNumeric(value) && YamlTestHelper.readsYaml11Types(version)) {
+                return; // A number in YAML 1.1, see Yaml11SchemaTest
+            }
             try (JsonParser parser = createParser(version, new StringReader("[" + value + "]"))) {
                 assertEquals(Event.START_ARRAY, parser.next());
                 assertEquals(Event.VALUE_STRING, parser.next());

@@ -103,7 +103,8 @@ abstract class YamlGenerator<E, S> implements JsonGenerator {
         this.quoteNumericStrings = parse(properties, Yaml.Settings.DUMP_QUOTE_NUMERIC_STRINGS, TRUE);
         this.literalBlockStyle = parse(properties, Yaml.Settings.DUMP_LITERAL_BLOCK_STYLE, FALSE);
         this.writePlainBigDecimal = parse(properties, Yaml.Settings.DUMP_WRITE_PLAIN_BIGDECIMAL, FALSE);
-        this.quoteChecker = new StringQuotingChecker(quoteNumericStrings);
+        this.quoteChecker = new StringQuotingChecker(quoteNumericStrings,
+                Yaml.Versions.V1_1.equals(properties.get(Yaml.Settings.YAML_VERSION)));
     }
 
     static boolean parse(Map<String, Object> properties, String key, String defaultValue) {
