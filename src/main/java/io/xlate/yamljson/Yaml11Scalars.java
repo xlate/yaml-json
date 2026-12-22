@@ -31,18 +31,15 @@ final class Yaml11Scalars {
     static final Set<String> VALUES_TRUE = Set.of("true", "True", "TRUE", "yes", "Yes", "YES", "on", "On", "ON");
     static final Set<String> VALUES_FALSE = Set.of("false", "False", "FALSE", "no", "No", "NO", "off", "Off", "OFF");
 
-    private static final Pattern INTEGER = Pattern.compile("[-+]?(?:"
-            + "0b_*[01][01_]*"
-            + "|0_*[0-7][0-7_]*"
-            + "|0|[1-9][0-9_]*"
-            + "|0x_*[0-9a-fA-F][0-9a-fA-F_]*"
-            + "|[1-9][0-9_]*(?::[0-5]?[0-9])+)");
-
-    private static final Pattern FLOAT = Pattern.compile("[-+]?(?:"
-            + "[0-9][0-9_]*\\.[0-9_]*(?:[eE][-+]?[0-9]+)?"
-            + "|[0-9][0-9_]*[eE][-+]?[0-9]+"
-            + "|\\.[0-9][0-9_]*(?:[eE][-+]?[0-9]+)?"
-            + "|[0-9][0-9_]*(?::[0-5]?[0-9])+\\.[0-9_]*)");
+    private static final Pattern BINARY = Pattern.compile("_*[01][01_]*");
+    private static final Pattern OCTAL = Pattern.compile("_*[0-7][0-7_]*");
+    private static final Pattern HEX = Pattern.compile("_*[\\da-fA-F][\\da-fA-F_]*");
+    private static final Pattern DECIMAL = Pattern.compile("[1-9][\\d_]*");
+    private static final Pattern DIGITS = Pattern.compile("\\d[\\d_]*");
+    private static final Pattern MANTISSA = Pattern.compile("\\d[\\d_]*\\.[\\d_]*|\\.\\d[\\d_]*");
+    private static final Pattern EXPONENT = Pattern.compile("[-+]?\\d+");
+    private static final Pattern SEXAGESIMAL_PART = Pattern.compile("[0-5]?\\d");
+    private static final Pattern SEXAGESIMAL_FRACTION = Pattern.compile("[0-5]?\\d\\.[\\d_]*");
 
     private static final BigInteger SIXTY = BigInteger.valueOf(60);
 
@@ -54,15 +51,74 @@ final class Yaml11Scalars {
     }
 
     static boolean isInteger(String value) {
-        return INTEGER.matcher(value).matches();
+        String body = unsigned(value);
+
+        if (body.indexOf(':') >= 0) {
+            return isSexagesimal(body, DECIMAL, SEXAGESIMAL_PART);
+        }
+        if (body.startsWith("0b")) {
+            return matches(BINARY, body.substring(2));
+        }
+        if (body.startsWith("0x")) {
+            return matches(HEX, body.substring(2));
+        }
+        if (body.startsWith("0")) {
+            return body.length() == 1 || matches(OCTAL, body.substring(1));
+        }
+        return matches(DECIMAL, body);
     }
 
     /**
-     * Whether the value is a float, not including infinity and NaN. Integers
-     * also match: check {@link #isInteger(String)} first.
+     * Whether the value is a float, not including infinity and NaN. A float
+     * has a decimal point, an exponent, or both.
      */
     static boolean isFloat(String value) {
-        return FLOAT.matcher(value).matches();
+        String body = unsigned(value);
+
+        if (body.indexOf(':') >= 0) {
+            return isSexagesimal(body, DIGITS, SEXAGESIMAL_FRACTION);
+        }
+
+        int exponent = Math.max(body.indexOf('e'), body.indexOf('E'));
+
+        if (exponent < 0) {
+            return matches(MANTISSA, body);
+        }
+
+        String mantissa = body.substring(0, exponent);
+
+        return (matches(MANTISSA, mantissa) || matches(DIGITS, mantissa))
+                && matches(EXPONENT, body.substring(exponent + 1));
+    }
+
+    /**
+     * Whether a value is a number in base 60, such as 190:20:30 or
+     * 190:20:30.15. The parts are checked one by one: a repeated group in a
+     * single regular expression can overflow the stack for long values.
+     */
+    private static boolean isSexagesimal(String body, Pattern first, Pattern last) {
+        String[] parts = body.split(":", -1);
+        int lastIndex = parts.length - 1;
+
+        if (!matches(first, parts[0]) || !matches(last, parts[lastIndex])) {
+            return false;
+        }
+
+        for (int i = 1; i < lastIndex; i++) {
+            if (!matches(SEXAGESIMAL_PART, parts[i])) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static String unsigned(String value) {
+        return value.startsWith("-") || value.startsWith("+") ? value.substring(1) : value;
+    }
+
+    private static boolean matches(Pattern pattern, String value) {
+        return pattern.matcher(value).matches();
     }
 
     static boolean isNumeric(String value) {

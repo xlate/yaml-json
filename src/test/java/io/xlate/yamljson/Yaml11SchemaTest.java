@@ -122,6 +122,9 @@ class Yaml11SchemaTest {
         assertEquals(JsonValue.NULL, read("~"));
         assertEquals(JsonValue.NULL, read("Null"));
         assertThrows(JsonParsingException.class, () -> read("0b" + "1".repeat(YamlParser.MAX_NUMBER_LENGTH)));
+        // Long base 60 values are checked part by part, without overflowing the stack
+        assertThrows(JsonParsingException.class, () -> read("1" + ":30".repeat(20_000)));
+        assertThrows(JsonParsingException.class, () -> read("1" + ":30".repeat(20_000) + ".5"));
     }
 
     @Test
