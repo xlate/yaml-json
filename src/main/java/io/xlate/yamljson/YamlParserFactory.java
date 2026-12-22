@@ -111,6 +111,7 @@ class YamlParserFactory implements JsonParserFactory, SettingsBuilder {
 
         // Ensure this property is always set, defaulting to a limit that guards against "billion laughs" documents
         replace(this.properties, Yaml.Settings.LOAD_MAX_ALIAS_EXPANSION_SIZE, Long::valueOf, Yaml.Settings.DEFAULT_MAX_ALIAS_EXPANSION_SIZE);
+        replace(this.properties, Yaml.Settings.LOAD_MAX_NESTING_DEPTH, Integer::valueOf, Yaml.Settings.DEFAULT_MAX_NESTING_DEPTH);
     }
 
     YamlParser<?, ?> createYamlParser(InputStream stream) { // NOSONAR - ignore use of wildcards

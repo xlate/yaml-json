@@ -29,6 +29,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 import jakarta.json.Json;
+import jakarta.json.JsonArray;
 import jakarta.json.JsonObject;
 import jakarta.json.JsonReader;
 import jakarta.json.JsonValue;
@@ -153,6 +154,64 @@ class YamlSecurityTest {
         assertParseFails(version, "[0." + maxLength + "]");
         assertParseFails(version, "[0x" + "f".repeat(YamlParser.MAX_NUMBER_LENGTH) + "]");
         assertParseFails(version, "[" + "9".repeat(1_000_000) + "]");
+    }
+
+    static String nestedArrays(int depth) {
+        return "[".repeat(depth) + "]".repeat(depth);
+    }
+
+    static String nestedObjects(int depth) {
+        return "{a: ".repeat(depth) + "1" + "}".repeat(depth);
+    }
+
+    static int depthOf(JsonValue value) {
+        int depth = 0;
+        while (value.getValueType() == JsonValue.ValueType.ARRAY || value.getValueType() == JsonValue.ValueType.OBJECT) {
+            depth++;
+            if (value.getValueType() == JsonValue.ValueType.ARRAY) {
+                JsonArray array = value.asJsonArray();
+                if (array.isEmpty()) {
+                    break;
+                }
+                value = array.get(0);
+            } else {
+                value = value.asJsonObject().get("a");
+            }
+        }
+        return depth;
+    }
+
+    @ParameterizedTest
+    @MethodSource(VERSIONS_SOURCE)
+    void testDefaultNestingDepth(String version) {
+        int max = Yaml.Settings.DEFAULT_MAX_NESTING_DEPTH;
+        // Objects rather than arrays: SnakeYAML scans deeply nested flow sequences slowly
+        assertEquals(max, depthOf(read(version, nestedObjects(max))));
+        JsonParsingException e = assertParseFails(version, nestedObjects(max + 1));
+        assertEquals(String.format(YamlParser.MSG_NESTING_DEPTH, max), e.getMessage());
+    }
+
+    @ParameterizedTest
+    @MethodSource(VERSIONS_SOURCE)
+    void testConfiguredNestingDepth(String version) {
+        assertEquals(10, depthOf(read(version, nestedArrays(10), Yaml.Settings.LOAD_MAX_NESTING_DEPTH, 10)));
+        assertParseFails(version, nestedArrays(11), Yaml.Settings.LOAD_MAX_NESTING_DEPTH, 10);
+        assertParseFails(version, nestedObjects(11), Yaml.Settings.LOAD_MAX_NESTING_DEPTH, "10");
+        // Not limited by a fixed-size structure
+        assertEquals(5000, depthOf(read(version, nestedObjects(5000), Yaml.Settings.LOAD_MAX_NESTING_DEPTH, 5000)));
+    }
+
+    @ParameterizedTest
+    @MethodSource(VERSIONS_SOURCE)
+    void testNestingDepthIncludesAliases(String version) {
+        // Each anchor wraps the previous alias in one more array: flat YAML, deep JSON
+        StringBuilder yaml = new StringBuilder("a0: &a0 []\n");
+        for (int i = 1; i <= 30; i++) {
+            yaml.append('a').append(i).append(": &a").append(i).append(" [*a").append(i - 1).append("]\n");
+        }
+        JsonParsingException e = assertParseFails(version, yaml.toString(), Yaml.Settings.LOAD_MAX_NESTING_DEPTH, 20);
+        assertEquals(String.format(YamlParser.MSG_NESTING_DEPTH, 20), e.getMessage());
+        assertEquals(31, depthOf(read(version, yaml.toString()).asJsonObject().get("a30")));
     }
 
     @ParameterizedTest
