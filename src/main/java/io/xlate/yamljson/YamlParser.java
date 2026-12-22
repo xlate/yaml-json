@@ -88,6 +88,18 @@ abstract class YamlParser<E, M> implements JsonParser {
     static final String MSG_EXCEPTION = "Exception reading the YAML stream as JSON";
     static final String MSG_UNEXPECTED = "Unexpected jsonEvent reached parsing YAML: ";
     static final String MSG_INVALID_MERGE_ALIAS = "Unable to expand merge key (<<). Alias '%s' must reference a YAML mapping, but found %s/%s";
+    static final String MSG_INVALID_MERGE_VALUE = "Unable to expand merge key (<<). Value must be an alias of a YAML mapping, but found %s";
+    static final String MSG_ALIAS_LIMIT = "Alias '%s' expansion exceeds the maximum of %d events";
+    static final String MSG_RECURSIVE_ALIAS = "Alias '%s' refers to an anchor that is not yet complete (recursive alias)";
+    static final String MSG_COMPLEX_KEY = "Complex mapping keys are not supported, found %s";
+    static final String MSG_NUMBER_SCALE = "Number scale exceeds the maximum of %d";
+
+    /**
+     * Maximum absolute {@link BigDecimal#scale() scale} of a parsed number. Larger
+     * values (e.g. {@code 1e99999999}) make operations such as
+     * {@link BigDecimal#toBigInteger()} effectively hang.
+     */
+    static final int MAX_NUMBER_SCALE = 100_000;
 
     // Support all the values from the Core Schema (https://yaml.org/spec/1.2/spec.html#id2804923)
     static final Set<String> VALUES_NULL = Set.of("null", "Null", "NULL", "~");
@@ -129,16 +141,55 @@ abstract class YamlParser<E, M> implements JsonParser {
     final List<Event> eventStack = new ArrayList<>();
     final List<Boolean> mapMerge = new ArrayList<>();
     int depth = -1;
-    final Deque<AnchorMetadata> anchorStack = new ArrayDeque<>();
+    final Deque<Anchor<E>> anchorStack = new ArrayDeque<>();
+    long totalAliasExpansion = 0;
 
-    static class AnchorMetadata {
-        final String name;
+    /**
+     * The events recorded for an anchored node. Aliases nested in the node are
+     * stored as references to the {@code Anchor} they pointed to when they were
+     * read, so a later redefinition of an anchor name does not change them.
+     */
+    static class Anchor<E> {
         final int startDepth;
+        final List<AnchoredEvent<E>> events = new ArrayList<>();
+        /**
+         * Number of events produced when the anchor is expanded, including the
+         * expansion of nested aliases. Saturates at Long.MAX_VALUE.
+         */
+        long expandedSize = 0;
+        boolean complete = false;
 
-        public AnchorMetadata(String name, int startDepth) {
-            this.name = name;
+        Anchor(int startDepth) {
             this.startDepth = startDepth;
         }
+
+        void add(AnchoredEvent<E> event, long size) {
+            events.add(event);
+            expandedSize = saturatedAdd(expandedSize, size);
+        }
+
+        boolean isMapping() {
+            return events.size() > 1
+                    && events.get(0) instanceof AnchoredDataEvent
+                    && ((AnchoredDataEvent<E>) events.get(0)).jsonEvent == Event.START_OBJECT;
+        }
+
+        /**
+         * The events to expand: those of the mapping's entries only (without the
+         * start/end of the mapping) for a merge (<<), otherwise all.
+         */
+        List<AnchoredEvent<E>> eventsToExpand(boolean merge) {
+            return merge ? events.subList(1, events.size() - 1) : events;
+        }
+
+        long sizeToExpand(boolean merge) {
+            return merge ? expandedSize - 2 : expandedSize;
+        }
+    }
+
+    static long saturatedAdd(long a, long b) {
+        long r = a + b;
+        return r < 0 ? Long.MAX_VALUE : r;
     }
 
     static class AnchoredEvent<E> {
@@ -146,6 +197,17 @@ abstract class YamlParser<E, M> implements JsonParser {
 
         AnchoredEvent(E yamlEvent) {
             this.yamlEvent = yamlEvent;
+        }
+    }
+
+    static class AnchoredAliasEvent<E> extends AnchoredEvent<E> {
+        final Anchor<E> target;
+        final boolean merge;
+
+        AnchoredAliasEvent(E yamlEvent, Anchor<E> target, boolean merge) {
+            super(yamlEvent);
+            this.target = target;
+            this.merge = merge;
         }
     }
 
@@ -164,7 +226,7 @@ abstract class YamlParser<E, M> implements JsonParser {
         }
     }
 
-    final Map<String, List<AnchoredEvent<E>>> anchoredEvents = new HashMap<>();
+    final Map<String, Anchor<E>> anchors = new HashMap<>();
 
     YamlParser(Iterator<E> yamlEvents, Reader yamlReader, Map<String, ?> properties) {
         this.yamlEvents = yamlEvents;
@@ -184,70 +246,80 @@ abstract class YamlParser<E, M> implements JsonParser {
             currentNumber = null;
         }
 
-        String alias = getAlias(currentYamlEvent);
         boolean aliasExpansion = aliasExpansionQueue.remove();
 
-        if (!aliasExpansion) {
-            addAnchoredEvent(currentYamlEvent, alias);
+        if (aliasExpansion) {
+            // Events from an alias expansion contain no aliases and are not recorded again
+            return;
         }
 
-        if (alias != null) {
-            Event jsonEventOverride = currentEvent != Event.VALUE_NULL ? currentEvent : null;
-            List<AnchoredEvent<E>> events = anchoredEvents.get(alias);
+        String alias = getAlias(currentYamlEvent);
 
-            if (Boolean.TRUE.equals(mapMerge.get(depth))) {
-                String firstEvent = getEventId(events.get(0).yamlEvent);
-                String finalEvent = getEventId(events.get(events.size() - 1).yamlEvent);
+        if (alias == null) {
+            addAnchoredEvent(new AnchoredDataEvent<>(currentYamlEvent, currentEvent, currentValue, currentNumberType, currentNumber), 1);
+            return;
+        }
 
-                if (List.of(firstEvent, finalEvent).equals(MAPPING_BOUNDARIES)) {
-                    events = events.subList(1, events.size() - 1);
+        Anchor<E> target = anchors.get(alias);
+        boolean merge = depth > -1 && Boolean.TRUE.equals(mapMerge.get(depth));
+
+        if (merge) {
+            // The merge key applies to this alias only
+            mapMerge.set(depth, false);
+        }
+
+        addAnchoredEvent(new AnchoredAliasEvent<>(currentYamlEvent, target, merge), target.sizeToExpand(merge));
+
+        Event jsonEventOverride = currentEvent != Event.VALUE_NULL ? currentEvent : null;
+        List<AnchoredDataEvent<E>> expanded = expand(target, merge);
+        ListIterator<AnchoredDataEvent<E>> iterator = expanded.listIterator(expanded.size());
+
+        /*
+         * Reverse iteration and add each event to the front of the queue.
+         **/
+        while (iterator.hasPrevious()) {
+            enqueue(iterator.previous(), jsonEventOverride);
+        }
+
+        advanceEvent();
+    }
+
+    /**
+     * Flatten the events of an anchor, replacing nested aliases with the events
+     * of the anchors they refer to. Uses an explicit stack rather than recursion
+     * so that long chains of aliases do not overflow the call stack.
+     */
+    List<AnchoredDataEvent<E>> expand(Anchor<E> anchor, boolean merge) {
+        List<AnchoredDataEvent<E>> result = new ArrayList<>();
+        Deque<Iterator<AnchoredEvent<E>>> stack = new ArrayDeque<>();
+        stack.push(anchor.eventsToExpand(merge).iterator());
+
+        while (!stack.isEmpty()) {
+            Iterator<AnchoredEvent<E>> iterator = stack.peek();
+
+            if (!iterator.hasNext()) {
+                stack.pop();
+            } else {
+                AnchoredEvent<E> event = iterator.next();
+
+                if (event instanceof AnchoredAliasEvent) {
+                    AnchoredAliasEvent<E> aliasEvent = (AnchoredAliasEvent<E>) event;
+                    stack.push(aliasEvent.target.eventsToExpand(aliasEvent.merge).iterator());
                 } else {
-                    String message = String.format(MSG_INVALID_MERGE_ALIAS, alias, firstEvent, finalEvent);
-                    throw new JsonParsingException(message, getLocation(currentYamlEvent));
-                }
-            }
-
-            ListIterator<AnchoredEvent<E>> iterator = events.listIterator(events.size());
-
-            /*
-             * Reverse iteration and add each event to the front of the queue.
-             **/
-            while (iterator.hasPrevious()) {
-                enqueue(iterator.previous(), jsonEventOverride);
-            }
-
-            advanceEvent();
-        }
-    }
-
-    void addAnchoredEvent(E yamlEvent, String alias) {
-        if (!anchorStack.isEmpty()) {
-            Iterator<AnchorMetadata> iter = anchorStack.iterator();
-
-            while (iter.hasNext()) {
-                AnchorMetadata anchorMeta = iter.next();
-
-                if (anchorMeta.startDepth <= depth) {
-                    if (alias != null) {
-                        addAnchoredAliasEvent(anchorMeta.name, yamlEvent);
-                    } else {
-                        addAnchoredDataEvent(anchorMeta.name, yamlEvent, currentEvent, currentValue, currentNumberType, currentNumber);
-                    }
+                    result.add((AnchoredDataEvent<E>) event);
                 }
             }
         }
+
+        return result;
     }
 
-    void addAnchoredAliasEvent(String anchor, E yamlEvent) {
-        addAnchoredEvent(anchor, new AnchoredEvent<>(yamlEvent));
-    }
-
-    void addAnchoredDataEvent(String anchor, E yamlEvent, Event jsonEvent, String value, NumberType numberType, BigDecimal numberValue) {
-        addAnchoredEvent(anchor, new AnchoredDataEvent<>(yamlEvent, jsonEvent, value, numberType, numberValue));
-    }
-
-    void addAnchoredEvent(String anchor, AnchoredEvent<E> anchored) {
-        anchoredEvents.get(anchor).add(anchored);
+    void addAnchoredEvent(AnchoredEvent<E> event, long expandedSize) {
+        for (Anchor<E> anchor : anchorStack) {
+            if (anchor.startDepth <= depth) {
+                anchor.add(event, expandedSize);
+            }
+        }
     }
 
     BigDecimal parseNumber(NumberType numberType, String text) {
@@ -292,16 +364,9 @@ abstract class YamlParser<E, M> implements JsonParser {
         numberQueue.addFirst(numberValue(jsonEvent, numberType, value, numberValue));
     }
 
-    void enqueue(AnchoredEvent<E> anchor, Event jsonEventOverride) {
-        String alias = getAlias(anchor.yamlEvent);
-
-        if (alias != null) {
-            enqueueFirst(anchor.yamlEvent, Boolean.TRUE, Event.VALUE_NULL, NumberType.NONE, "", UNSET_NUMBER);
-        } else {
-            AnchoredDataEvent<E> dataEvent = (AnchoredDataEvent<E>) anchor;
-            Event jsonEvent = Objects.requireNonNullElse(jsonEventOverride, dataEvent.jsonEvent);
-            enqueueFirst(anchor.yamlEvent, Boolean.TRUE, jsonEvent, dataEvent.numberType, dataEvent.value, dataEvent.numberValue);
-        }
+    void enqueue(AnchoredDataEvent<E> dataEvent, Event jsonEventOverride) {
+        Event jsonEvent = Objects.requireNonNullElse(jsonEventOverride, dataEvent.jsonEvent);
+        enqueueFirst(dataEvent.yamlEvent, Boolean.TRUE, jsonEvent, dataEvent.numberType, dataEvent.value, dataEvent.numberValue);
     }
 
     void enqueue(E yamlEvent, Event jsonEvent, NumberType numberType, String value, BigDecimal numberValue) {
@@ -318,7 +383,13 @@ abstract class YamlParser<E, M> implements JsonParser {
     }
 
     void enqueueNumber(E yamlEvent, Event jsonEvent, NumberType numberType, String value) {
-        enqueue(yamlEvent, jsonEvent, numberType, value, null);
+        BigDecimal number = parseNumber(numberType, value);
+
+        if (number != null && Math.abs((long) number.scale()) > MAX_NUMBER_SCALE) {
+            throw new JsonParsingException(String.format(MSG_NUMBER_SCALE, MAX_NUMBER_SCALE), getLocation(yamlEvent));
+        }
+
+        enqueue(yamlEvent, jsonEvent, numberType, value, number);
     }
 
     void enqueueConstantOrString(E yamlEvent, String dataText, Set<String> constants, Event constantType) {
@@ -430,7 +501,8 @@ abstract class YamlParser<E, M> implements JsonParser {
         final String dataText = getValue(yamlEvent);
 
         if (Boolean.TRUE.equals(needKeyName)) {
-            if (MERGE_KEY.equals(dataText)) {
+            if (MERGE_KEY.equals(dataText) && isPlain(yamlEvent)) {
+                // Only the plain (unquoted) scalar `<<` is a merge key
                 mapMerge.set(depth, true);
                 return false;
             }
@@ -450,53 +522,46 @@ abstract class YamlParser<E, M> implements JsonParser {
 
     void enqueueAlias(E yamlEvent, Boolean needKeyName) {
         String alias = getAlias(yamlEvent);
+        Anchor<E> target = anchors.get(alias);
 
-        if (!anchoredEvents.containsKey(alias)) {
+        if (target == null) {
             throw new IllegalStateException("Encountered alias of missing anchor");
         }
 
-        if (Boolean.TRUE.equals(needKeyName)) {
-            List<AnchoredEvent<E>> anchored = anchoredEvents.get(alias);
+        if (!target.complete) {
+            throw new JsonParsingException(String.format(MSG_RECURSIVE_ALIAS, alias), getLocation(yamlEvent));
+        }
 
-            if (anchored.size() != 1) {
+        if (Boolean.TRUE.equals(needKeyName)) {
+            if (target.events.size() != 1) {
                 throw new IllegalStateException("Expected key but found alias of non-scalar anchor");
             }
 
             // Enqueue the alias event, specifying that the JSON event is KEY_NAME
             enqueue(yamlEvent, Event.KEY_NAME, NumberType.NONE, "", UNSET_NUMBER);
         } else {
-            if (maxAliasExpansionSize < Long.MAX_VALUE) {
-                long expansionSize = countExpansion(alias, maxAliasExpansionSize);
+            boolean merge = depth > -1 && Boolean.TRUE.equals(mapMerge.get(depth));
 
-                if (expansionSize >= maxAliasExpansionSize) {
-                    String message = String.format("Alias '%s' expands to too many scalars: %d", alias, expansionSize);
+            if (merge && !target.isMapping()) {
+                List<AnchoredEvent<E>> events = target.events;
+                String firstEvent = getEventId(events.get(0).yamlEvent);
+                String finalEvent = getEventId(events.get(events.size() - 1).yamlEvent);
+                String message = String.format(MSG_INVALID_MERGE_ALIAS, alias, firstEvent, finalEvent);
+                throw new JsonParsingException(message, getLocation(yamlEvent));
+            }
+
+            if (maxAliasExpansionSize < Long.MAX_VALUE) {
+                // The limit applies to the total of all alias expansions in the stream
+                totalAliasExpansion = saturatedAdd(totalAliasExpansion, target.sizeToExpand(merge));
+
+                if (totalAliasExpansion > maxAliasExpansionSize) {
+                    String message = String.format(MSG_ALIAS_LIMIT, alias, maxAliasExpansionSize);
                     throw new JsonParsingException(message, getLocation(yamlEvent));
                 }
             }
 
             enqueue(yamlEvent, Event.VALUE_NULL, NumberType.NONE, "", UNSET_NUMBER);
         }
-    }
-
-    long countExpansion(String alias, long limit) {
-        List<AnchoredEvent<E>> anchored = anchoredEvents.get(alias);
-        long count = 0;
-
-        for (AnchoredEvent<E> event : anchored) {
-            String nestedAlias = getAlias(event.yamlEvent);
-
-            if (nestedAlias != null) {
-                count += countExpansion(nestedAlias, limit);
-            } else if (SCALAR.equals(getEventId(event.yamlEvent))) {
-                count++;
-            }
-
-            if (count >= limit) {
-                break;
-            }
-        }
-
-        return count;
     }
 
     Boolean isKeyExpected() {
@@ -520,20 +585,45 @@ abstract class YamlParser<E, M> implements JsonParser {
         depth--;
     }
 
-    void addAnchorMetadata(String anchor) {
-        if (anchor != null) {
-            anchoredEvents.compute(anchor, (k, v) -> new ArrayList<>());
-            anchorStack.addFirst(new AnchorMetadata(anchor, depth));
+    void addAnchorMetadata(String name) {
+        if (name != null) {
+            Anchor<E> anchor = new Anchor<>(depth);
+            anchors.put(name, anchor);
+            anchorStack.addFirst(anchor);
         }
     }
 
     void removeAnchorMetadata(E yamlEvent, Event jsonEvent) {
-        AnchorMetadata anchor = anchorStack.peekFirst();
+        Anchor<E> anchor = anchorStack.peekFirst();
         if (anchor != null && anchor.startDepth == depth) {
             if (jsonEvent != null) {
-                addAnchoredDataEvent(anchor.name, yamlEvent, jsonEvent, "", NumberType.NONE, UNSET_NUMBER);
+                anchor.add(new AnchoredDataEvent<>(yamlEvent, jsonEvent, "", NumberType.NONE, UNSET_NUMBER), 1);
             }
+            anchor.complete = true;
             anchorStack.removeFirst();
+        }
+    }
+
+    /**
+     * Reject YAML constructs that cannot be represented as a JSON event stream:
+     * a non-scalar mapping key, or a merge key (<<) whose value is not an alias.
+     */
+    void validateNodePosition(E yamlEvent, String eventId) {
+        Boolean keyExpected = isKeyExpected();
+
+        if (keyExpected == null) {
+            // Top level or within a sequence: there are no keys or merges
+            return;
+        }
+
+        boolean collectionStart = SEQUENCE_START.equals(eventId) || MAPPING_START.equals(eventId);
+
+        if (Boolean.TRUE.equals(keyExpected)) {
+            if (collectionStart) {
+                throw new JsonParsingException(String.format(MSG_COMPLEX_KEY, eventId), getLocation(yamlEvent));
+            }
+        } else if (Boolean.TRUE.equals(mapMerge.get(depth)) && (collectionStart || SCALAR.equals(eventId))) {
+            throw new JsonParsingException(String.format(MSG_INVALID_MERGE_VALUE, eventId), getLocation(yamlEvent));
         }
     }
 
@@ -543,6 +633,7 @@ abstract class YamlParser<E, M> implements JsonParser {
         removeAnchorMetadata(yamlEvent, null);
         boolean eventFound = true;
         String eventId = getEventId(yamlEvent);
+        validateNodePosition(yamlEvent, eventId);
 
         switch (eventId) {
         case DOCUMENT_START:

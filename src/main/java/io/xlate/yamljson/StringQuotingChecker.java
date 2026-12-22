@@ -17,7 +17,8 @@ class StringQuotingChecker {
      * from being read as non-String key (boolean or number)
      */
     boolean needToQuoteName(String name) {
-        return needToQuote(name, true);
+        // Unquoted, the merge key would be read as a merge rather than a name
+        return YamlParser.MERGE_KEY.equals(name) || needToQuote(name, true);
     }
 
     /**
@@ -32,7 +33,15 @@ class StringQuotingChecker {
         return value.isEmpty() ||
                 isReservedKeyword(value) ||
                 hasQuoteableCharacter(value) ||
-                (quoteNumeric && YamlNumbers.isNumeric(value));
+                (quoteNumeric && (YamlNumbers.isNumeric(value) || isRadixPrefixedNumber(value)));
+    }
+
+    /**
+     * Octal ({@code 0o17}) and hexadecimal ({@code 0x1F}) values are read as
+     * numbers when not quoted.
+     */
+    boolean isRadixPrefixedNumber(String value) {
+        return YamlNumbers.isOctal(value) || YamlNumbers.isHexadecimal(value);
     }
 
     /**

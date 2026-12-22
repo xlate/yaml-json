@@ -82,6 +82,12 @@ class YamlReader implements JsonReader {
     @Override
     public JsonValue readValue() {
         assertReadable();
+
+        if (!parser.hasNext()) {
+            readable = false;
+            throw newJsonParsingException("No JSON value found in the YAML input", null);
+        }
+
         parser.next();
         JsonValue value = parser.getValue();
         readable = false;
