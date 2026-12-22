@@ -402,17 +402,17 @@ abstract class YamlGenerator<E, S> implements JsonGenerator {
     @Override
     public JsonGenerator write(BigInteger value) {
         Objects.requireNonNull(value, VALUE);
-        return writeScalar((Object) value);
+        return writeScalar(value);
     }
 
     @Override
     public JsonGenerator write(int value) {
-        return writeScalar((Object) value);
+        return writeScalar(value);
     }
 
     @Override
     public JsonGenerator write(long value) {
-        return writeScalar((Object) value);
+        return writeScalar(value);
     }
 
     @Override
@@ -425,12 +425,12 @@ abstract class YamlGenerator<E, S> implements JsonGenerator {
             return writeScalar((Object) YamlNumbers.CANONICAL_NAN);
         }
 
-        return writeScalar((Object) value);
+        return writeScalar(value);
     }
 
     @Override
     public JsonGenerator write(boolean value) {
-        return writeScalar((Object) value);
+        return writeScalar(value);
     }
 
     @Override
