@@ -33,11 +33,16 @@ import java.io.StringReader;
 import java.math.BigDecimal;
 import java.util.Locale;
 import java.util.Map;
+import java.util.HashMap;
+import java.util.stream.Collectors;
+import java.util.Iterator;
+import java.util.List;
 
 import jakarta.json.Json;
 import jakarta.json.JsonArray;
 import jakarta.json.JsonException;
 import jakarta.json.JsonObject;
+import jakarta.json.JsonValue;
 import jakarta.json.stream.JsonLocation;
 import jakarta.json.stream.JsonParser;
 import jakarta.json.stream.JsonParser.Event;
@@ -582,6 +587,157 @@ class YamlParserTest {
             parser.next();
             Throwable thrown = assertThrows(JsonParsingException.class, parser::getObject);
             assertTrue(thrown.getMessage().contains("Unable to expand merge key (<<)"));
+        }
+    }
+
+    static JsonParser parser(String version, String yaml, Object... settings) {
+        Map<String, Object> config = new HashMap<>();
+        config.put(Yaml.Settings.YAML_VERSION, version);
+        for (int i = 0; i < settings.length; i += 2) {
+            config.put((String) settings[i], settings[i + 1]);
+        }
+        return Yaml.createParserFactory(config).createParser(new StringReader(yaml));
+    }
+
+    static JsonValue readValue(String version, String yaml, Object... settings) {
+        try (JsonParser parser = parser(version, yaml, settings)) {
+            parser.next();
+            return parser.getValue();
+        }
+    }
+
+    static void assertDuplicateKey(String version, String yaml, String key) {
+        try (JsonParser parser = parser(version, yaml, Yaml.Settings.LOAD_ALLOW_DUPLICATE_KEYS, false)) {
+            JsonParsingException e = assertThrows(JsonParsingException.class, () -> readFully(parser));
+            assertEquals(String.format(YamlParser.MSG_DUPLICATE_KEY, key), e.getMessage());
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource(VERSIONS_SOURCE)
+    void testDuplicateKeysAllowedByDefault(String version) {
+        assertEquals(2, readValue(version, "{a: 1, a: 2}").asJsonObject().getInt("a"));
+        assertEquals(2, readValue(version, "{a: 1, a: 2}", Yaml.Settings.LOAD_ALLOW_DUPLICATE_KEYS, "true").asJsonObject().getInt("a"));
+    }
+
+    @ParameterizedTest
+    @MethodSource(VERSIONS_SOURCE)
+    void testDuplicateKeysRejected(String version) {
+        assertDuplicateKey(version, "{a: 1, a: 2}", "a");
+        assertDuplicateKey(version, "a: 1\nb: 2\na: 3\n", "a");
+        assertDuplicateKey(version, "{a: 1, 'a': 2}", "a");
+        assertDuplicateKey(version, "x: {y: 1, y: 2}\n", "y");
+        // An alias used as a key
+        assertDuplicateKey(version, "{x: &k a, a: 1, *k : 2}", "a");
+        // Within an anchored mapping, where it is written
+        assertDuplicateKey(version, "{x: &m {a: 1, a: 2}, y: *m}", "a");
+
+        try (JsonParser parser = parser(version, "a: 1\na: 2\n", Yaml.Settings.LOAD_ALLOW_DUPLICATE_KEYS, "false")) {
+            JsonParsingException e = assertThrows(JsonParsingException.class, () -> readFully(parser));
+            assertEquals(2, e.getLocation().getLineNumber());
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource(VERSIONS_SOURCE)
+    void testDuplicateKeysRejectedAllowsDistinctMappingsAndMerges(String version) {
+        Object[] reject = { Yaml.Settings.LOAD_ALLOW_DUPLICATE_KEYS, false };
+
+        JsonObject value = readValue(version, ""
+                + "a: {a: 1}\n"
+                + "b: {a: 2}\n"
+                + "list: [{a: 1}, {a: 1}]\n"
+                + "base: &base {a: 1, c: 1}\n"
+                + "merged: &merged {<<: *base, a: 2}\n"
+                + "aliased: *merged\n"
+                + "twice: {<<: *base, x: *base, y: *base}\n", reject).asJsonObject();
+
+        assertEquals(2, value.getJsonObject("b").getInt("a"));
+        assertEquals(2, value.getJsonArray("list").size());
+        assertEquals(2, value.getJsonObject("merged").getInt("a"));
+        assertEquals(1, value.getJsonObject("merged").getInt("c"));
+        assertEquals(value.getJsonObject("merged"), value.getJsonObject("aliased"));
+        assertEquals(1, value.getJsonObject("twice").getJsonObject("y").getInt("a"));
+    }
+
+    @ParameterizedTest
+    @MethodSource(VERSIONS_SOURCE)
+    void testGetArrayStream(String version) {
+        try (JsonParser parser = parser(version, "{a: [1, x, [2], {b: 3}, null], c: 4}")) {
+            assertEquals(Event.START_OBJECT, parser.next());
+            assertEquals(Event.KEY_NAME, parser.next());
+            assertEquals(Event.START_ARRAY, parser.next());
+
+            List<JsonValue> values = parser.getArrayStream().collect(Collectors.toList());
+
+            assertEquals(Json.createArrayBuilder()
+                    .add(1).add("x").add(Json.createArrayBuilder().add(2)).add(Json.createObjectBuilder().add("b", 3)).addNull()
+                    .build(), Json.createArrayBuilder(values).build());
+            // The parser continues after the array
+            assertEquals(Event.KEY_NAME, parser.next());
+            assertEquals("c", parser.getString());
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource(VERSIONS_SOURCE)
+    void testGetArrayStreamIsLazy(String version) {
+        try (JsonParser parser = parser(version, "[1, 2, 3]")) {
+            parser.next();
+            Iterator<JsonValue> values = parser.getArrayStream().iterator();
+            assertEquals(Json.createValue(1), values.next());
+            // Only the first element has been read
+            assertEquals(Event.VALUE_NUMBER, parser.next());
+            assertEquals(2, parser.getInt());
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource(VERSIONS_SOURCE)
+    void testGetObjectStream(String version) {
+        try (JsonParser parser = parser(version, "[{a: 1, b: [2], c: {d: 3}}, 4]")) {
+            assertEquals(Event.START_ARRAY, parser.next());
+            assertEquals(Event.START_OBJECT, parser.next());
+
+            List<Map.Entry<String, JsonValue>> entries = parser.getObjectStream().collect(Collectors.toList());
+
+            assertEquals(List.of("a", "b", "c"), entries.stream().map(Map.Entry::getKey).collect(Collectors.toList()));
+            assertEquals(Json.createValue(1), entries.get(0).getValue());
+            assertEquals(Json.createArrayBuilder().add(2).build(), entries.get(1).getValue());
+            assertEquals(Json.createObjectBuilder().add("d", 3).build(), entries.get(2).getValue());
+            assertEquals(Event.VALUE_NUMBER, parser.next());
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource(VERSIONS_SOURCE)
+    void testGetValueStream(String version) {
+        try (JsonParser parser = parser(version, "{a: [1, 2]}")) {
+            assertEquals(List.of(Json.createObjectBuilder().add("a", Json.createArrayBuilder().add(1).add(2)).build()),
+                    parser.getValueStream().collect(Collectors.toList()));
+            assertFalse(parser.hasNext());
+        }
+        try (JsonParser parser = parser(version, "42")) {
+            assertEquals(List.of(Json.createValue(42)), parser.getValueStream().collect(Collectors.toList()));
+        }
+        try (JsonParser parser = parser(version, "")) {
+            assertEquals(0, parser.getValueStream().count());
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource(VERSIONS_SOURCE)
+    void testStreamsRequireMatchingState(String version) {
+        try (JsonParser parser = parser(version, "{a: [1]}")) {
+            assertThrows(IllegalStateException.class, parser::getArrayStream);
+            assertThrows(IllegalStateException.class, parser::getObjectStream);
+            parser.next();
+            assertThrows(IllegalStateException.class, parser::getArrayStream);
+            assertThrows(IllegalStateException.class, parser::getValueStream);
+            parser.next();
+            parser.next();
+            assertThrows(IllegalStateException.class, parser::getObjectStream);
+            assertThrows(IllegalStateException.class, parser::getValueStream);
         }
     }
 }
