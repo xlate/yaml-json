@@ -1,0 +1,28 @@
+name: Setup Java
+description: >-
+  Setup Java with multiple versions, Maven caching, and Google Central repository preferred.
+
+inputs:
+  java-version:
+    description: JDK versions to install, one per line. The last one listed is the default.
+    required: false
+    default: |
+      11
+      17
+      21
+      25
+      27
+
+runs:
+  using: composite
+  steps:
+    - name: Setup Java
+      uses: actions/setup-java@v6.3.0
+      with:
+        distribution: 'temurin'
+        architecture: x64
+        java-version: ${{ inputs.java-version }}
+        mvn-repositories: gcs:https://maven-central.storage-download.googleapis.com/maven2/:false
+        mvn-plugin-repositories: gcs:https://maven-central.storage-download.googleapis.com/maven2/:false
+        mvn-repositories-prioritize-central: false
+        cache: maven
