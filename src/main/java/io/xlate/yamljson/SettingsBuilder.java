@@ -14,19 +14,6 @@ interface SettingsBuilder {
             + "Ensure module is present on module path. Add to application module-info or "
             + "include with --add-modules command line option.";
 
-    static final String MSG_INVALID_CONFIG = "Setting %s must be an instance of %s, but found %s";
-
-    /**
-     * Thrown when {@link Yaml.Settings#LOAD_CONFIG} or
-     * {@link Yaml.Settings#DUMP_CONFIG} is not of the type a provider requires.
-     */
-    class InvalidConfigException extends IllegalArgumentException {
-        private static final long serialVersionUID = 1L;
-
-        InvalidConfigException(String key, String expectedType, Object value) {
-            super(String.format(MSG_INVALID_CONFIG, key, expectedType, value.getClass().getName()));
-        }
-    }
 
     /**
      * Get the provider-specific configuration object stored under {@code key}.

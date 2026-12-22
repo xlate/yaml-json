@@ -56,7 +56,7 @@ class YamlSettingsTest {
     }
 
     static String message(String key, String expectedType) {
-        return String.format(SettingsBuilder.MSG_INVALID_CONFIG, key, expectedType, String.class.getName());
+        return String.format(InvalidConfigException.MSG_INVALID_CONFIG, key, expectedType, String.class.getName());
     }
 
     @ParameterizedTest
