@@ -2,3 +2,10 @@ target/
 .settings/
 .project
 .classpath
+
+# Visual Studio Code
+/.vscode/
+/.github/modernize
+
+# Development container settings
+/.devcontainer/

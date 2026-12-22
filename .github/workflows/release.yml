@@ -6,6 +6,14 @@ on:
     paths:
       - '.github/project.yml'
 
+# For the GITHUB_TOKEN only: checkout and the pushes use RELEASE_TOKEN.
+# project-metadata-action lists the PR's files and reads project.yml;
+# milestone-release-action closes and creates milestones and creates the GitHub release
+permissions:
+  contents: write
+  issues: write
+  pull-requests: read
+
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -30,17 +38,15 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: 21
+          mvn-repositories: gcs:https://maven-central.storage-download.googleapis.com/maven2/:false
+          mvn-plugin-repositories: gcs:https://maven-central.storage-download.googleapis.com/maven2/:false
+          mvn-repositories-prioritize-central: false
+          cache: maven
           server-id: central # Value of the distributionManagement/repository/id field of the pom.xml
           server-username: MAVEN_CENTRAL_USERNAME # env variable for username in deploy
           server-password: MAVEN_CENTRAL_PASSWORD # env variable for token in deploy
           gpg-private-key: ${{ secrets.MAVEN_GPG_PRIVATE_KEY }} # Value of the GPG private key to import
           gpg-passphrase: MAVEN_GPG_PASSPHRASE # env variable for GPG private key passphrase
-
-      - name: Setup Maven Cache
-        uses: actions/cache@v6.1.0
-        with:
-          path: ~/.m2/repository
-          key: m2-repository-${{ hashFiles('**/pom.xml') }}
 
       - name: maven release ${{ steps.metadata.outputs.current-version }}
         env:
@@ -71,3 +77,4 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           milestone-title: v${{ steps.metadata.outputs.current-version }}
+          milestone-next: v${{ steps.metadata.outputs.next-version }}

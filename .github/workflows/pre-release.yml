@@ -5,6 +5,13 @@ on:
     paths:
       - '.github/project.yml'
 
+# project-metadata-action lists the PR's files and reads project.yml;
+# milestone-review-action reads milestones and posts a PR review
+permissions:
+  contents: read
+  issues: read
+  pull-requests: write
+
 jobs:
   release:
     runs-on: ubuntu-latest

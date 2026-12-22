@@ -1,128 +1,83 @@
-name: "SonarCloud"
+name: SonarCloud Fork PR
+
+# Scans pull requests from forks, which build without secrets in build.yml. Based on
+# https://docs.sonarsource.com/sonarqube-cloud/analyzing-source-code/ci-based-analysis/github-actions-for-sonarcloud#analyzing-fork-pull-requests
+#
+# The fork controls its build output, so this workflow never checks out or runs fork code. It scans only
+# the fork's sources and build output from the artifact. PR details come from the GitHub API, and
+# everything else, including sonar-project.properties, comes from the default branch.
 
 on:
   workflow_run:
-    workflows: [ Build ]
+    workflows: [ build ]
     types: [ completed ]
+
+permissions: {}
 
 jobs:
   analyze:
-    if: ${{ github.repository == 'xlate/yaml-json' && github.event.workflow_run.conclusion == 'success' && github.actor != 'dependabot[bot]' }}
+    if: >-
+      github.repository == 'xlate/yaml-json' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.fork
     runs-on: ubuntu-latest
-    name: Analyze
-    steps:
-      - name: Display Github Event Context
-        run: echo "$GITHUB_CONTEXT"
-        env:
-          GITHUB_CONTEXT: ${{ toJson(github) }}
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
 
-      ## Checkout the source of the event that triggered this workflow, 
-      ## PR commit (pull_request event) or commit (push event).
-      - name: Checkout
+    steps:
+      - name: Find pull request
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD: ${{ github.event.workflow_run.head_repository.owner.login }}:${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          read -r number head base < <(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f head="$HEAD" \
+            --jq '.[] | select(.head.sha == env.HEAD_SHA) | "\(.number) \(.head.ref) \(.base.ref)"') || true
+          if ! [[ "$number" =~ ^[0-9]+$ && "$head" =~ ^[A-Za-z0-9._/-]+$ && "$base" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+            echo "No open pull request at $HEAD_SHA with a safe branch name; nothing to scan"
+            exit 1
+          fi
+          printf 'number=%s\nhead=%s\nbase=%s\n' "$number" "$head" "$base" >> "$GITHUB_OUTPUT"
+
+      # Provides the trusted sonar-project.properties
+      - name: Checkout default branch
         uses: actions/checkout@v7.0.1
         with:
-          repository: ${{ github.event.workflow_run.head_repository.full_name }}
-          ref: ${{ github.event.workflow_run.head_sha }}
-          fetch-depth: 0
+          persist-credentials: false
 
-      ## Retrieve the `target` directory from the build job
-      - name: Fetch Build Result
-        uses: actions/github-script@v9.0.0
+      - name: Download build output
+        uses: actions/download-artifact@v8.0.2
         with:
-          script: |
-            var artifacts = await github.rest.actions.listWorkflowRunArtifacts({
-               owner: context.repo.owner,
-               repo: context.repo.repo,
-               run_id: ${{ github.event.workflow_run.id }},
-            });
+          name: build-output-${{ steps.pr.outputs.number }}
+          path: ${{ runner.temp }}/build-output
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
 
-            var matchArtifact = artifacts.data.artifacts.filter((artifact) => {
-              return artifact.name == "target"
-            })[0];
-
-            var download = await github.rest.actions.downloadArtifact({
-               owner: context.repo.owner,
-               repo: context.repo.repo,
-               artifact_id: matchArtifact.id,
-               archive_format: 'zip',
-            });
-
-            var fs = require('fs');
-            fs.writeFileSync('${{github.workspace}}/target.zip', Buffer.from(download.data));
-
-      ## Extract the `target` directory from the build job
-      - name: Extract Build Result
+      # The scanner uploads what it reads, so a symlink could expose runner files
+      - name: Check build output
         run: |
-          mkdir target && unzip target.zip -d target
+          bad=$(find "$RUNNER_TEMP/build-output" ! -type f ! -type d)
+          if [ -n "$bad" ]; then echo "Refusing to scan, unexpected files: $bad"; exit 1; fi
 
-      ## Load the context from the build job - runs for any trigger to allow templates with `steps.build_context.outputs.content` 
-      ## to be accepted by GitHub Actions.
-      - name: Read Build Context
-        id: build_context
-        uses: juliangruber/read-file-action@v1.1.8
-        with:
-          path: ./target/build-context.json
-
-      ## (PRs Only) Check out the base branch (target of the PR)
-      - name: Checkout Base Branch (PR Only)
-        if: github.event.workflow_run.event == 'pull_request'
+      # Never replace this with a Maven build: that would run the fork's code with the token.
+      # project.settings makes the scanner ignore any sonar-project.properties in the artifact.
+      # The artifact has no git history, so SCM data is disabled.
+      - name: Run Sonar analysis
+        uses: SonarSource/sonarqube-scan-action@v9.0.0
         env:
-          BASE_BRANCH: ${{ fromJson(steps.build_context.outputs.content).base_ref }}
-          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-        run: |
-          git remote add upstream ${{ github.event.repository.clone_url }}
-          git fetch upstream --prune --tags --force
-          git checkout -B ${BASE_BRANCH} upstream/${BASE_BRANCH}
-
-          git checkout ${HEAD_SHA}
-
-          git clean -ffdx --exclude=target/ && git reset --hard HEAD
-
-      - name: Setup JDK
-        uses: actions/setup-java@v6.3.0
-        with:
-          distribution: 'temurin'
-          java-version: 21
-
-      - name: Cache SonarCloud packages
-        uses: actions/cache@v6.1.0
-        with:
-          path: ~/.sonar/cache
-          key: ${{ runner.os }}-sonar
-          restore-keys: ${{ runner.os }}-sonar
-
-      - name: Setup Maven Cache
-        uses: actions/cache@v6.1.0
-        with:
-          path: ~/.m2/repository
-          key: m2-repository-${{ hashFiles('**/pom.xml') }}
-
-      ## (PRs Only) Run Sonar analysis against the results of the build job, providing PR information
-      - name: SonarCloud Analysis (PR Only)
-        if: github.event.workflow_run.event == 'pull_request'
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-          EVENT_NUMBER: ${{ fromJson(steps.build_context.outputs.content).event.number }}
-          HEAD_REF: ${{ fromJson(steps.build_context.outputs.content).head_ref }}
-          BASE_REF: ${{ fromJson(steps.build_context.outputs.content).base_ref }}
-        run: |
-          mvn -B org.sonarsource.scanner.maven:sonar-maven-plugin:sonar \
-            -Dsonar.scm.revision=${HEAD_SHA} \
-            -Dsonar.pullrequest.key=${EVENT_NUMBER} \
-            -Dsonar.pullrequest.branch=${HEAD_REF} \
-            -Dsonar.pullrequest.base=${BASE_REF}
-
-      ## (Push Only) Run Sonar analysis against the results of the build job
-      - name: SonarCloud Analysis (Push Only)
-        if: github.event.workflow_run.event == 'push'
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
-        run: |
-          mvn -B org.sonarsource.scanner.maven:sonar-maven-plugin:sonar \
-            -Dsonar.scm.revision=${HEAD_SHA} \
-            -Dsonar.branch.name=${HEAD_BRANCH}
+        with:
+          projectBaseDir: ${{ runner.temp }}/build-output
+          args: >
+            -Dproject.settings=${{ github.workspace }}/sonar-project.properties
+            -Dsonar.pullrequest.key=${{ steps.pr.outputs.number }}
+            -Dsonar.pullrequest.branch=${{ steps.pr.outputs.head }}
+            -Dsonar.pullrequest.base=${{ steps.pr.outputs.base }}
+            -Dsonar.pullrequest.provider=github
+            -Dsonar.pullrequest.github.repository=${{ github.repository }}
+            -Dsonar.scm.revision=${{ github.event.workflow_run.head_sha }}
+            -Dsonar.scm.disabled=true
