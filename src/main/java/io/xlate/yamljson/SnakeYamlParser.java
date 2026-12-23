@@ -19,7 +19,7 @@ import java.io.Reader;
 import java.util.Iterator;
 import java.util.Map;
 
-final class SnakeYamlParser extends YamlParser<org.yaml.snakeyaml.events.Event, org.yaml.snakeyaml.error.Mark> {
+final class SnakeYamlParser extends BaseYamlParser<org.yaml.snakeyaml.events.Event, org.yaml.snakeyaml.error.Mark> {
 
     SnakeYamlParser(Iterator<org.yaml.snakeyaml.events.Event> yamlEvents, Reader yamlReader, Map<String, ?> properties) {
         super(yamlEvents, yamlReader, properties);

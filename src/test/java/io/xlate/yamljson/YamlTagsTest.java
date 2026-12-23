@@ -127,11 +127,11 @@ class YamlTagsTest {
         try (JsonParser parser = createParser(version, new StringReader("[!!float '.inf', !!float -.inf, !!float .nan]"))) {
             assertEquals(Event.START_ARRAY, parser.next());
             assertEquals(Event.VALUE_STRING, parser.next());
-            assertTrue(((YamlParser<?, ?>) parser).isPositiveInfinity());
+            assertTrue(((BaseYamlParser<?, ?>) parser).isPositiveInfinity());
             assertEquals(Event.VALUE_STRING, parser.next());
-            assertTrue(((YamlParser<?, ?>) parser).isNegativeInfinity());
+            assertTrue(((BaseYamlParser<?, ?>) parser).isNegativeInfinity());
             assertEquals(Event.VALUE_STRING, parser.next());
-            assertTrue(((YamlParser<?, ?>) parser).isNaN());
+            assertTrue(((BaseYamlParser<?, ?>) parser).isNaN());
             assertEquals(Event.END_ARRAY, parser.next());
         }
     }

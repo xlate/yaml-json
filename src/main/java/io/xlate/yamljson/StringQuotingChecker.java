@@ -23,7 +23,7 @@ class StringQuotingChecker {
      */
     boolean needToQuoteName(String name) {
         // Unquoted, the merge key would be read as a merge rather than a name
-        return YamlParser.MERGE_KEY.equals(name) || needToQuote(name, true);
+        return BaseYamlParser.MERGE_KEY.equals(name) || needToQuote(name, true);
     }
 
     /**
@@ -97,14 +97,14 @@ class StringQuotingChecker {
         // First, reserved name starting chars:
         case 'f': // false
         case 'F': // False
-            return YamlParser.VALUES_FALSE.contains(value);
+            return BaseYamlParser.VALUES_FALSE.contains(value);
         case 'n': // null
         case 'N': // Null
         case '~':
-            return YamlParser.VALUES_NULL.contains(value);
+            return BaseYamlParser.VALUES_NULL.contains(value);
         case 't': // true
         case 'T': // True
-            return YamlParser.VALUES_TRUE.contains(value);
+            return BaseYamlParser.VALUES_TRUE.contains(value);
         default:
             return false;
         }

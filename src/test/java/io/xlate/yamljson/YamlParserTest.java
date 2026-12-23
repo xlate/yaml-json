@@ -101,9 +101,9 @@ class YamlParserTest {
                 assertEquals(Event.VALUE_NUMBER, event);
 
                 // It's a number
-                assertFalse(((YamlParser<?, ?>) parser).isNaN());
+                assertFalse(((BaseYamlParser<?, ?>) parser).isNaN());
                 // It's not infinite
-                assertFalse(((YamlParser<?, ?>) parser).isInfinite());
+                assertFalse(((BaseYamlParser<?, ?>) parser).isInfinite());
 
                 assertEquals(integral, parser.isIntegralNumber());
 
@@ -171,7 +171,7 @@ class YamlParserTest {
             try (JsonParser parser = createParser(version, new StringReader(String.format(yaml)))) {
                 Event event = seekEvent(parser, nextCalls);
                 assertEquals(Event.VALUE_STRING, event);
-                assertTrue(((YamlParser<?, ?>) parser).isInfinite());
+                assertTrue(((BaseYamlParser<?, ?>) parser).isInfinite());
                 String actual = parser.getString();
                 assertEquals(expected, actual);
             }
@@ -187,8 +187,8 @@ class YamlParserTest {
             try (JsonParser parser = createParser(version, new StringReader(String.format(yaml)))) {
                 Event event = seekEvent(parser, nextCalls);
                 assertEquals(Event.VALUE_STRING, event);
-                assertFalse(((YamlParser<?, ?>) parser).isInfinite());
-                assertTrue(((YamlParser<?, ?>) parser).isNaN());
+                assertFalse(((BaseYamlParser<?, ?>) parser).isInfinite());
+                assertTrue(((BaseYamlParser<?, ?>) parser).isNaN());
                 String actual = parser.getString();
                 assertEquals(expected, actual);
             }
@@ -281,7 +281,7 @@ class YamlParserTest {
     void testInfinityCheckOnKeyThrowsException(String version) {
         InputStream source = new ByteArrayInputStream(String.format("---%nkey: value%n").getBytes());
 
-        try (YamlParser<?, ?> parser = (YamlParser<?, ?>) createParser(version, source)) {
+        try (BaseYamlParser<?, ?> parser = (BaseYamlParser<?, ?>) createParser(version, source)) {
             parser.next();
             parser.next();
             assertThrows(IllegalStateException.class, parser::isInfinite);
@@ -616,7 +616,7 @@ class YamlParserTest {
     static void assertDuplicateKey(String version, String yaml, String key) {
         try (JsonParser parser = parser(version, yaml, Yaml.Settings.LOAD_ALLOW_DUPLICATE_KEYS, false)) {
             JsonParsingException e = assertThrows(JsonParsingException.class, () -> readFully(parser));
-            assertEquals(String.format(YamlParser.MSG_DUPLICATE_KEY, key), e.getMessage());
+            assertEquals(String.format(BaseYamlParser.MSG_DUPLICATE_KEY, key), e.getMessage());
         }
     }
 
@@ -873,11 +873,11 @@ class YamlParserTest {
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
-        "m: {<<: [*b, 1]}         | " + YamlParser.MSG_INVALID_MERGE_SEQUENCE + " | Scalar",
-        "m: {<<: [*b, [*b]]}      | " + YamlParser.MSG_INVALID_MERGE_SEQUENCE + " | SequenceStart",
-        "m: {<<: [*b, {x: 1}]}    | " + YamlParser.MSG_INVALID_MERGE_SEQUENCE + " | MappingStart",
-        "m: {<<: [*b, *s]}        | " + YamlParser.MSG_INVALID_MERGE_ALIAS + "    | s",
-        "m: {<<: &q [*b]}         | " + YamlParser.MSG_MERGE_SEQUENCE_ANCHOR + "  | ",
+        "m: {<<: [*b, 1]}         | " + BaseYamlParser.MSG_INVALID_MERGE_SEQUENCE + " | Scalar",
+        "m: {<<: [*b, [*b]]}      | " + BaseYamlParser.MSG_INVALID_MERGE_SEQUENCE + " | SequenceStart",
+        "m: {<<: [*b, {x: 1}]}    | " + BaseYamlParser.MSG_INVALID_MERGE_SEQUENCE + " | MappingStart",
+        "m: {<<: [*b, *s]}        | " + BaseYamlParser.MSG_INVALID_MERGE_ALIAS + "    | s",
+        "m: {<<: &q [*b]}         | " + BaseYamlParser.MSG_MERGE_SEQUENCE_ANCHOR + "  | ",
     })
     void testInvalidMergeSequence(String yaml, String message, String detail) {
         testEachVersion(version -> {

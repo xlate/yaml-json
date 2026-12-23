@@ -127,11 +127,11 @@ class YamlParserFactory implements JsonParserFactory, SettingsBuilder {
         replace(this.properties, Yaml.Settings.LOAD_ALLOW_DUPLICATE_KEYS, Boolean::valueOf, Boolean.TRUE);
     }
 
-    YamlParser<?, ?> createYamlParser(InputStream stream) { // NOSONAR - ignore use of wildcards
+    BaseYamlParser<?, ?> createYamlParser(InputStream stream) { // NOSONAR - ignore use of wildcards
         return createYamlParser(yamlReaderProvider.apply(stream));
     }
 
-    YamlParser<?, ?> createYamlParser(Reader reader) { // NOSONAR - ignore use of wildcards
+    BaseYamlParser<?, ?> createYamlParser(Reader reader) { // NOSONAR - ignore use of wildcards
         if (useSnakeYamlEngine) {
             var provider = (SnakeYamlEngineFactory) snakeYamlProvider;
             return new SnakeYamlEngineParser(provider.parseReader(reader).iterator(), reader, properties);

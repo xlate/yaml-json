@@ -50,7 +50,7 @@ import jakarta.json.stream.JsonLocation;
 import jakarta.json.stream.JsonParser;
 import jakarta.json.stream.JsonParsingException;
 
-abstract class YamlParser<E, M> implements JsonParser {
+abstract class BaseYamlParser<E, M> implements JsonParser {
 
     enum NumberType {
         INTEGER,
@@ -75,7 +75,7 @@ abstract class YamlParser<E, M> implements JsonParser {
         }
     }
 
-    private static final Logger LOGGER = Logger.getLogger(YamlParser.class.getName());
+    private static final Logger LOGGER = Logger.getLogger(BaseYamlParser.class.getName());
 
     static final String MERGE_KEY = "<<";
     static final String STREAM_START = "StreamStart";
@@ -291,7 +291,7 @@ abstract class YamlParser<E, M> implements JsonParser {
     }
 
     /**
-     * Progress through the events of one anchor during {@link YamlParser#expand}.
+     * Progress through the events of one anchor during {@link BaseYamlParser#expand}.
      * For a merge, the frame's top level holds the entries of the merged
      * mapping, and entries with an excluded key are skipped.
      */
@@ -396,7 +396,7 @@ abstract class YamlParser<E, M> implements JsonParser {
 
     final Map<String, Anchor<E>> anchors = new HashMap<>();
 
-    YamlParser(Iterator<E> yamlEvents, Reader yamlReader, Map<String, ?> properties) {
+    BaseYamlParser(Iterator<E> yamlEvents, Reader yamlReader, Map<String, ?> properties) {
         this.yamlEvents = yamlEvents;
         this.yamlSource = yamlReader;
         this.properties = properties;
@@ -615,7 +615,7 @@ abstract class YamlParser<E, M> implements JsonParser {
 
     /**
      * Collects the keys of a mapping from its YAML events, for
-     * {@link YamlParser#keysAhead(int)}.
+     * {@link BaseYamlParser#keysAhead(int)}.
      */
     final class KeyScanner {
         final Set<String> keys = new HashSet<>();
