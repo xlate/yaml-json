@@ -77,7 +77,6 @@ abstract class YamlGenerator<E, S> implements JsonGenerator {
 
     static final String MSG_VALUE_WITHOUT_KEY = "Value in object context must be preceded by a key";
     static final String MSG_KEY_WITHOUT_VALUE = "Key in object context must be followed by a value";
-    static final String MSG_MULTIPLE_ROOTS = "Only one root value may be written";
 
     private final Deque<ContextType> context = new ArrayDeque<>();
     /**
@@ -86,9 +85,10 @@ abstract class YamlGenerator<E, S> implements JsonGenerator {
      */
     private boolean keyPending;
     /**
-     * True after the root value is complete.
+     * True after the YAML stream is started by the first root value, until it is
+     * ended by {@link #close()}.
      */
-    private boolean rootComplete;
+    private boolean streamStarted;
     private final boolean minimizeQuotes;
     private final boolean quoteNumericStrings;
     private final boolean literalBlockStyle;
@@ -118,14 +118,14 @@ abstract class YamlGenerator<E, S> implements JsonGenerator {
 
     /**
      * Check that a value (scalar, array or object) may be written in the
-     * current context, and start the document for a root value.
+     * current context, and start a document for each root value.
      */
     void beforeValue() {
         if (context.isEmpty()) {
-            if (rootComplete) {
-                throw new JsonGenerationException(MSG_MULTIPLE_ROOTS);
+            if (!streamStarted) {
+                emit(getEvent(EventType.STREAM_START));
+                streamStarted = true;
             }
-            emit(getEvent(EventType.STREAM_START));
             emit(getEvent(EventType.DOCUMENT_START));
         } else if (context.peekFirst() == ContextType.OBJECT) {
             if (!keyPending) {
@@ -141,8 +141,6 @@ abstract class YamlGenerator<E, S> implements JsonGenerator {
     void afterValue() {
         if (context.isEmpty()) {
             emit(getEvent(EventType.DOCUMENT_END));
-            emit(getEvent(EventType.STREAM_END));
-            rootComplete = true;
         }
     }
 
@@ -441,6 +439,11 @@ abstract class YamlGenerator<E, S> implements JsonGenerator {
 
     @Override
     public void close() {
+        if (streamStarted && context.isEmpty()) {
+            emit(getEvent(EventType.STREAM_END));
+            streamStarted = false;
+        }
+
         execute("closing YAML output", () -> {
             flush();
             writer.close();

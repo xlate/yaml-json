@@ -20,8 +20,12 @@ import jakarta.json.JsonObject;
 import jakarta.json.JsonReader;
 import jakarta.json.JsonStructure;
 import jakarta.json.JsonValue;
+import jakarta.json.stream.JsonParsingException;
 
 class YamlReader implements JsonReader {
+
+    static final String MSG_MULTIPLE_DOCUMENTS = "The YAML input contains more than one document."
+            + " Use JsonParser.getValueStream() to read each document";
 
     final YamlParser<?, ?> parser;
     boolean readable = true;
@@ -76,7 +80,7 @@ class YamlReader implements JsonReader {
     }
 
     RuntimeException newJsonParsingException(String message, Throwable cause) {
-        return new jakarta.json.stream.JsonParsingException(message, cause, parser.getLocation());
+        return new JsonParsingException(message, cause, parser.getLocation());
     }
 
     @Override
@@ -91,6 +95,11 @@ class YamlReader implements JsonReader {
         parser.next();
         JsonValue value = parser.getValue();
         readable = false;
+
+        if (parser.hasNext()) {
+            throw new JsonParsingException(MSG_MULTIPLE_DOCUMENTS, parser.getNextLocation());
+        }
+
         return value;
     }
 }

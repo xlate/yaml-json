@@ -17,24 +17,29 @@ package io.xlate.yamljson;
 
 import static io.xlate.yamljson.YamlTestHelper.VERSIONS_SOURCE;
 import static io.xlate.yamljson.YamlTestHelper.createGenerator;
+import static io.xlate.yamljson.YamlTestHelper.createParser;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static io.xlate.yamljson.YamlTestHelper.createReader;
 
 import java.io.ByteArrayOutputStream;
 import java.io.OutputStream;
+import java.io.StringReader;
 import java.io.StringWriter;
 import java.io.Writer;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 
 import jakarta.json.Json;
 import jakarta.json.JsonValue;
 import jakarta.json.stream.JsonGenerationException;
 import jakarta.json.stream.JsonGenerator;
 import jakarta.json.stream.JsonGeneratorFactory;
+import jakarta.json.stream.JsonParser;
 
 import org.junit.jupiter.api.condition.DisabledIfSystemProperty;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -536,11 +541,35 @@ class YamlGeneratorTest {
 
     @ParameterizedTest
     @MethodSource(VERSIONS_SOURCE)
-    void testSecondRootValueThrowsException(String version) {
-        String message = YamlGenerator.MSG_MULTIPLE_ROOTS;
-        assertGenerationFails(version, g -> g.writeStartArray().writeEnd(), g -> g.write(1), message);
-        assertGenerationFails(version, g -> g.write(1), g -> g.write(2), message);
-        assertGenerationFails(version, g -> g.write("a"), JsonGenerator::writeStartObject, message);
+    void testEachRootValueIsADocument(String version) {
+        // snakeyaml also ends a document with "..." after a plain scalar
+        assertEquals("1\n--- 2\n", generate(version, g -> g.write(1).write(2)).replace("...\n", ""));
+        assertEquals("- 1\n---\n\"k\": \"v\"\n--- null\n", generate(version, g -> g
+                .writeStartArray().write(1).writeEnd()
+                .writeStartObject().write("k", "v").writeEnd()
+                .writeNull()).replace("...\n", ""));
+    }
+
+    @ParameterizedTest
+    @MethodSource(VERSIONS_SOURCE)
+    void testDocumentsReadBack(String version) {
+        String yaml = generate(version, g -> g
+                .writeStartObject().write("a", 1).writeEnd()
+                .writeStartArray().write("x").writeEnd()
+                .write("text"));
+
+        try (JsonParser parser = createParser(version, new StringReader(yaml))) {
+            assertEquals(List.of(Json.createObjectBuilder().add("a", 1).build(),
+                                 Json.createArrayBuilder().add("x").build(),
+                                 Json.createValue("text")),
+                         parser.getValueStream().collect(Collectors.toList()));
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource(VERSIONS_SOURCE)
+    void testCloseWithoutValueWritesNothing(String version) {
+        assertEquals("", generate(version, g -> { }));
     }
 
     @ParameterizedTest

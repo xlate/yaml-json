@@ -734,6 +734,56 @@ class YamlParserTest {
 
     @ParameterizedTest
     @MethodSource(VERSIONS_SOURCE)
+    void testGetValueStreamOfDocuments(String version) {
+        String yaml = "%YAML 1.2\n---\na: 1\n...\n---\n- 2\n---\n--- !!str 3\n";
+
+        if (Yaml.Versions.V1_1.equals(version)) {
+            yaml = yaml.replace("%YAML 1.2\n", "%YAML 1.1\n");
+        }
+
+        try (JsonParser parser = parser(version, yaml)) {
+            assertEquals(List.of(Json.createObjectBuilder().add("a", 1).build(),
+                                 Json.createArrayBuilder().add(2).build(),
+                                 JsonValue.NULL,
+                                 Json.createValue("3")),
+                    parser.getValueStream().collect(Collectors.toList()));
+            assertFalse(parser.hasNext());
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource(VERSIONS_SOURCE)
+    void testDocumentEvents(String version) {
+        try (JsonParser parser = parser(version, "[1]\n--- {b: 2}\n")) {
+            assertEquals(Event.START_ARRAY, parser.next());
+            assertEquals(Event.VALUE_NUMBER, parser.next());
+            assertEquals(Event.END_ARRAY, parser.next());
+            assertTrue(parser.hasNext());
+            assertEquals(Event.START_OBJECT, parser.next());
+            assertEquals(Event.KEY_NAME, parser.next());
+            assertEquals(Event.VALUE_NUMBER, parser.next());
+            assertEquals(Event.END_OBJECT, parser.next());
+            assertFalse(parser.hasNext());
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource(VERSIONS_SOURCE)
+    void testAnchorsAreLocalToTheirDocument(String version) {
+        try (JsonParser parser = parser(version, "a: &x 1\n---\nb: *x\n")) {
+            assertEquals(Json.createObjectBuilder().add("a", 1).build(), parser.getValueStream().findFirst().get());
+            assertThrows(JsonParsingException.class, () -> readFully(parser));
+        }
+        // An anchor may be defined again in a later document
+        try (JsonParser parser = parser(version, "a: &x 1\nb: *x\n---\nc: &x 2\nd: *x\n")) {
+            assertEquals(List.of(Json.createObjectBuilder().add("a", 1).add("b", 1).build(),
+                                 Json.createObjectBuilder().add("c", 2).add("d", 2).build()),
+                    parser.getValueStream().collect(Collectors.toList()));
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource(VERSIONS_SOURCE)
     void testStreamsRequireMatchingState(String version) {
         try (JsonParser parser = parser(version, "{a: [1]}")) {
             assertThrows(IllegalStateException.class, parser::getArrayStream);
