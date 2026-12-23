@@ -605,6 +605,37 @@ class YamlGeneratorTest {
 
     @ParameterizedTest
     @MethodSource(VERSIONS_SOURCE)
+    void testLineBreakAndByteOrderMarkCharactersReadBack(String version) {
+        String[] strings = { "a\u0085b", "a\u2028b", "a\u2029b", "\u0085a", "\uFEFF", "\uFEFFa", "a\nb\u0085c\n" };
+        Object[][] settings = {
+            {},
+            { Yaml.Settings.DUMP_MINIMIZE_QUOTES, true },
+            { Yaml.Settings.DUMP_LITERAL_BLOCK_STYLE, true },
+        };
+
+        for (Object[] setting : settings) {
+            Map<String, Object> config = new java.util.HashMap<>();
+            config.put(Yaml.Settings.YAML_VERSION, version);
+            for (int i = 0; i < setting.length; i += 2) {
+                config.put((String) setting[i], setting[i + 1]);
+            }
+
+            for (String string : strings) {
+                JsonValue value = Json.createObjectBuilder().add(string, string).build();
+                StringWriter writer = new StringWriter();
+
+                try (JsonGenerator generator = YamlTestHelper.createGenerator(config, writer)) {
+                    generator.write(value);
+                }
+
+                String yaml = writer.toString();
+                assertEquals(value, Yaml.createReaderFactory(config).createReader(new StringReader(yaml)).readValue(), yaml);
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource(VERSIONS_SOURCE)
     void testBigDecimalJsonValueSerializedPlain(String version) {
         StringWriter writer = new StringWriter();
         Map<String, ?> config = Map.ofEntries(
