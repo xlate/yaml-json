@@ -103,7 +103,7 @@ class Yaml11SchemaTest {
         try (JsonParser parser = Yaml.createParserFactory(V1_1).createParser(new StringReader("[" + value + "]"))) {
             parser.next();
             assertEquals(Event.VALUE_STRING, parser.next());
-            assertTrue(((BaseYamlParser<?, ?>) parser).isInfinite() || ((BaseYamlParser<?, ?>) parser).isNaN());
+            assertTrue(((YamlParser) parser).isInfinite() || ((YamlParser) parser).isNaN());
         }
     }
 

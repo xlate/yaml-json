@@ -254,6 +254,31 @@ abstract class YamlGenerator<E, S> implements JsonGenerator {
         return writeStartArray();
     }
 
+    /**
+     * Write a non-finite number with its YAML text, such as {@code +.Inf}, when
+     * the text is a YAML value for the same number, so that it reads back equal.
+     * Otherwise write the canonical text of the number.
+     */
+    void writeNonFiniteNumber(NonFiniteNumber value) {
+        final String text = value.getString();
+        final double number = value.doubleValue();
+        final boolean textMatches;
+
+        if (Double.isNaN(number)) {
+            textMatches = BaseYamlParser.VALUES_NAN.contains(text);
+        } else {
+            textMatches = Double.isInfinite(number)
+                    && BaseYamlParser.VALUES_INFINITY.contains(text)
+                    && (text.charAt(0) == '-') == (number < 0);
+        }
+
+        if (textMatches) {
+            writeScalar((Object) text);
+        } else {
+            write(number);
+        }
+    }
+
     @Override
     public JsonGenerator write(String name, JsonValue value) {
         writeKey(name);
@@ -348,7 +373,11 @@ abstract class YamlGenerator<E, S> implements JsonGenerator {
             break;
 
         case STRING:
-            write(((JsonString) value).getString());
+            if (value instanceof NonFiniteNumber) {
+                writeNonFiniteNumber((NonFiniteNumber) value);
+            } else {
+                write(((JsonString) value).getString());
+            }
             break;
 
         case ARRAY:

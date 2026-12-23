@@ -90,7 +90,8 @@ try (JsonWriter writer = Yaml.createWriter(out)) {
 Use `Yaml.createGenerator(Writer)` to write events one at a time.
 
 `JsonGenerator.write(double)` writes NaN and infinity as `.nan`, `.inf` and `-.inf`, the YAML values for them, where
-JSON-P implementations throw a `NumberFormatException`. They are read back as strings (see [Scalar types](#scalar-types)).
+JSON-P implementations throw a `NumberFormatException`. They are read back as strings (see [Scalar types](#scalar-types)),
+and a `NonFiniteNumber` read from YAML is written back as a number.
 When writing to an `OutputStream`, a character that the charset cannot encode is an error (a `JsonException`), not
 replaced with `?`. YAML documents are normally UTF-8, UTF-16 or UTF-32.
 
@@ -128,7 +129,18 @@ See the [javadoc](https://javadoc.io/doc/io.xlate/yaml-json) for details.
 
 Unquoted values are read with the YAML 1.2 Core Schema. `null` and `~` become JSON null, `true` and `false` become
 booleans, and integers (including octal `0o17` and hexadecimal `0x1F`) and floats become numbers. Everything else,
-and every quoted value, is a string. `.inf`, `-.inf` and `.nan` are read as strings, since JSON has no such numbers.
+and every quoted value, is a string.
+
+JSON has no numbers for infinity and NaN, so `.inf`, `-.inf` and `.nan` are read as strings, with their YAML text as
+the value. To tell them apart from quoted strings such as `".inf"`, check the current event with the methods of
+`YamlParser` (every parser created by `Yaml` implements it), or check whether a value is a `NonFiniteNumber`:
+
+```java
+JsonArray array = Yaml.createReader(new StringReader("[ .inf, \".inf\" ]")).readArray();
+array.get(0) instanceof NonFiniteNumber;          // true: ((NonFiniteNumber) array.get(0)).doubleValue() is infinity
+array.get(1) instanceof NonFiniteNumber;          // false: a quoted string
+array.get(0).equals(array.get(1));                // true: JSON strings with the same text are equal
+```
 
 To keep untrusted input from being slow to convert, a number of more than 1,100 characters, or with a scale beyond
 ±100,000 (such as `1E+200000`), is a parsing error. The generator does not apply these limits, so a `BigDecimal`
