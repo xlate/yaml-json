@@ -141,6 +141,12 @@ abstract class YamlParser<E, M> implements JsonParser {
     final long maxAliasExpansionSize;
     final int maxNestingDepth;
     final boolean allowDuplicateKeys;
+    /**
+     * Resolve plain scalars with the YAML 1.1 types rather than the YAML 1.2
+     * Core Schema; only when {@link Yaml.Settings#YAML_VERSION} is set to
+     * {@link Yaml.Versions#V1_1}.
+     */
+    final boolean yaml11;
 
     final Deque<E> yamlEventQueue = new ArrayDeque<>();
     final Deque<Boolean> aliasExpansionQueue = new ArrayDeque<>();
@@ -373,6 +379,7 @@ abstract class YamlParser<E, M> implements JsonParser {
         this.maxAliasExpansionSize = (Long) properties.get(Yaml.Settings.LOAD_MAX_ALIAS_EXPANSION_SIZE);
         this.maxNestingDepth = (Integer) properties.get(Yaml.Settings.LOAD_MAX_NESTING_DEPTH);
         this.allowDuplicateKeys = (Boolean) properties.get(Yaml.Settings.LOAD_ALLOW_DUPLICATE_KEYS);
+        this.yaml11 = Yaml.Versions.V1_1.equals(properties.get(Yaml.Settings.YAML_VERSION));
     }
 
     void advanceEvent() {
@@ -754,11 +761,17 @@ abstract class YamlParser<E, M> implements JsonParser {
     }
 
     void enqueueNumber(E yamlEvent, Event jsonEvent, NumberType numberType, String value) {
+        assertNumberLength(yamlEvent, value);
+        enqueueNumber(yamlEvent, jsonEvent, numberType, value, parseNumber(numberType, value));
+    }
+
+    void assertNumberLength(E yamlEvent, String value) {
         if (value.length() > MAX_NUMBER_LENGTH) {
             throw new JsonParsingException(String.format(MSG_NUMBER_LENGTH, MAX_NUMBER_LENGTH), getLocation(yamlEvent));
         }
+    }
 
-        BigDecimal number = parseNumber(numberType, value);
+    void enqueueNumber(E yamlEvent, Event jsonEvent, NumberType numberType, String value, BigDecimal number) {
 
         if (number != null && Math.abs((long) number.scale()) > MAX_NUMBER_SCALE) {
             throw new JsonParsingException(String.format(MSG_NUMBER_SCALE, MAX_NUMBER_SCALE), getLocation(yamlEvent));
@@ -820,7 +833,38 @@ abstract class YamlParser<E, M> implements JsonParser {
         }
     }
 
+    /**
+     * Enqueue a plain scalar with the type given by the YAML 1.1 types.
+     */
+    void enqueueYaml11DataElement(E yamlEvent, final String dataText) {
+        if (Yaml11Scalars.VALUES_TRUE.contains(dataText)) {
+            enqueueString(yamlEvent, Event.VALUE_TRUE, dataText);
+        } else if (Yaml11Scalars.VALUES_FALSE.contains(dataText)) {
+            enqueueString(yamlEvent, Event.VALUE_FALSE, dataText);
+        } else if (VALUES_NULL.contains(dataText)) {
+            enqueueString(yamlEvent, Event.VALUE_NULL, dataText);
+        } else if (Yaml11Scalars.isInteger(dataText)) {
+            assertNumberLength(yamlEvent, dataText);
+            enqueueNumber(yamlEvent, Event.VALUE_NUMBER, NumberType.INTEGER, dataText, Yaml11Scalars.parseInteger(dataText));
+        } else if (Yaml11Scalars.isFloat(dataText)) {
+            assertNumberLength(yamlEvent, dataText);
+            enqueueNumber(yamlEvent, Event.VALUE_NUMBER, NumberType.FLOAT, dataText, Yaml11Scalars.parseFloat(dataText));
+        } else if (VALUES_INFINITY.contains(dataText)) {
+            NumberType type = dataText.startsWith("-") ? NumberType.NEGATIVE_INFINITY : NumberType.POSITIVE_INFINITY;
+            enqueueNumber(yamlEvent, Event.VALUE_STRING, type, dataText);
+        } else if (VALUES_NAN.contains(dataText)) {
+            enqueueNumber(yamlEvent, Event.VALUE_STRING, NumberType.NAN, dataText);
+        } else {
+            enqueueString(yamlEvent, Event.VALUE_STRING, dataText);
+        }
+    }
+
     void enqueueDataElement(E yamlEvent, final String dataText) {
+        if (yaml11) {
+            enqueueYaml11DataElement(yamlEvent, dataText);
+            return;
+        }
+
         switch (dataText.charAt(0)) {
         case 'n':
         case 'N':

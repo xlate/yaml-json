@@ -80,7 +80,15 @@ final class YamlTestHelper {
         }
     }
 
-    static boolean isOnlySupportedVersion(String version) {
+    /**
+     * Whether a parser from {@link #createParser(String, Reader)} reads plain
+     * scalars with the YAML 1.1 types: only when the version is set explicitly.
+     */
+    static boolean readsYaml11Types(String version) {
+        return Yaml.Versions.V1_1.equals(version) && !isOnlySupportedVersion(version);
+    }
+
+        static boolean isOnlySupportedVersion(String version) {
         return detectedVersions().size() == 1 && detectedVersions().contains(version);
     }
 

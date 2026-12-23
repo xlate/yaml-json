@@ -60,6 +60,10 @@ If *both* libraries are present in your application, you can specify which to us
 and one of the values `io.xlate.yamljson.Yaml.Versions.V1_1` or `io.xlate.yamljson.Yaml.Versions.V1_2`. Note, the values
 specified here are the names of constants, NOT the values themselves.
 
+Unquoted values are read with the YAML 1.2 Core Schema unless `YAML_VERSION` is explicitly set to `V1_1`. Then the
+YAML 1.1 types apply, as in snakeyaml: for example `yes`/`no`/`on`/`off` are booleans, `0777` is octal and `1_000` is
+the number 1000.
+
 ### SnakeYaml (YAML 1.1):
   ```xml
   <dependency>

@@ -7,9 +7,14 @@ package io.xlate.yamljson;
 class StringQuotingChecker {
 
     private final boolean quoteNumericStrings;
+    /**
+     * Quote strings that the YAML 1.1 types read as booleans or numbers.
+     */
+    private final boolean yaml11;
 
-    StringQuotingChecker(boolean quoteNumericStrings) {
+    StringQuotingChecker(boolean quoteNumericStrings, boolean yaml11) {
         this.quoteNumericStrings = quoteNumericStrings;
+        this.yaml11 = yaml11;
     }
 
     /**
@@ -32,8 +37,16 @@ class StringQuotingChecker {
     boolean needToQuote(String value, boolean quoteNumeric) {
         return value.isEmpty() ||
                 isReservedKeyword(value) ||
+                (yaml11 && Yaml11Scalars.isBoolean(value)) ||
                 hasQuoteableCharacter(value) ||
-                (quoteNumeric && (YamlNumbers.isNumeric(value) || isRadixPrefixedNumber(value)));
+                (quoteNumeric && isNumeric(value));
+    }
+
+    boolean isNumeric(String value) {
+        if (yaml11) {
+            return Yaml11Scalars.isNumeric(value);
+        }
+        return YamlNumbers.isNumeric(value) || isRadixPrefixedNumber(value);
     }
 
     /**
