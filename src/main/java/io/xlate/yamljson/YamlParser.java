@@ -104,6 +104,30 @@ abstract class YamlParser<E, M> implements JsonParser {
     static final String MSG_COMPLEX_KEY = "Complex mapping keys are not supported, found %s";
     static final String MSG_NUMBER_SCALE = "Number scale exceeds the maximum of %d";
     static final String MSG_NUMBER_LENGTH = "Number length exceeds the maximum of %d characters";
+    static final String MSG_TAGGED_VALUE = "Value '%s' is not valid for tag %s";
+    static final String MSG_TAGGED_NODE = "Tag %s is not valid for a %s";
+
+    // Tags of the YAML types (https://yaml.org/type/)
+    static final String TAG_PREFIX = "tag:yaml.org,2002:";
+    static final String TAG_NON_SPECIFIC = "!";
+    static final String TAG_STR = TAG_PREFIX + "str";
+    static final String TAG_NULL = TAG_PREFIX + "null";
+    static final String TAG_BOOL = TAG_PREFIX + "bool";
+    static final String TAG_INT = TAG_PREFIX + "int";
+    static final String TAG_FLOAT = TAG_PREFIX + "float";
+    static final String TAG_MERGE = TAG_PREFIX + "merge";
+    static final String TAG_SEQ = TAG_PREFIX + "seq";
+    static final String TAG_MAP = TAG_PREFIX + "map";
+    /**
+     * Tags whose values are checked and given the tag's type, whatever the style
+     * of the scalar.
+     */
+    static final Set<String> TAGS_TYPED = Set.of(TAG_NULL, TAG_BOOL, TAG_INT, TAG_FLOAT);
+    /**
+     * Tags of scalar types: not valid for a sequence or mapping.
+     */
+    static final Set<String> TAGS_SCALAR = Set.of(TAG_STR, TAG_NULL, TAG_BOOL, TAG_INT, TAG_FLOAT, TAG_MERGE,
+                                                  TAG_PREFIX + "binary", TAG_PREFIX + "timestamp");
 
     /**
      * Maximum length of the text of a parsed number. Converting text to a
@@ -672,7 +696,7 @@ abstract class YamlParser<E, M> implements JsonParser {
 
         String scalarKey(E event) {
             String key = getValue(event);
-            return MERGE_KEY.equals(key) && isPlain(event) ? null : key;
+            return isMergeKey(event, key) ? null : key;
         }
 
         String aliasKey(String alias) {
@@ -916,18 +940,67 @@ abstract class YamlParser<E, M> implements JsonParser {
         }
     }
 
+    /**
+     * Whether a key is a merge key: {@code <<} either plain (unquoted) without a
+     * tag, or with the tag {@code !!merge}.
+     */
+    boolean isMergeKey(E yamlEvent, String key) {
+        if (!MERGE_KEY.equals(key)) {
+            return false;
+        }
+        String tag = getTag(yamlEvent);
+        return tag == null ? isPlain(yamlEvent) : TAG_MERGE.equals(tag);
+    }
+
+    static String displayTag(String tag) {
+        return tag.startsWith(TAG_PREFIX) ? "!!" + tag.substring(TAG_PREFIX.length()) : tag;
+    }
+
+    /**
+     * Enqueue a scalar with one of {@link #TAGS_TYPED}. The value is resolved as
+     * a plain scalar and must have the type of the tag.
+     */
+    void enqueueTypedValue(E yamlEvent, String tag, String dataText) {
+        if (dataText.isEmpty()) {
+            enqueue(yamlEvent, Event.VALUE_NULL, NumberType.NONE, "", UNSET_NUMBER);
+        } else {
+            enqueueDataElement(yamlEvent, dataText);
+        }
+
+        if (!hasTaggedType(tag, jsonEventQueue.peekLast(), numberTypeQueue.peekLast())) {
+            throw new JsonParsingException(String.format(MSG_TAGGED_VALUE, dataText, displayTag(tag)), getLocation(yamlEvent));
+        }
+    }
+
+    static boolean hasTaggedType(String tag, Event jsonEvent, NumberType numberType) {
+        switch (tag) {
+        case TAG_NULL:
+            return jsonEvent == Event.VALUE_NULL;
+        case TAG_BOOL:
+            return jsonEvent == Event.VALUE_TRUE || jsonEvent == Event.VALUE_FALSE;
+        case TAG_INT:
+            return jsonEvent == Event.VALUE_NUMBER && numberType != NumberType.FLOAT;
+        default: // TAG_FLOAT: an integer is also a valid float
+            return jsonEvent == Event.VALUE_NUMBER || numberType != NumberType.NONE;
+        }
+    }
+
     boolean enqueueDataElement(E yamlEvent, Boolean needKeyName) {
         final String dataText = getValue(yamlEvent);
+        final String tag = getTag(yamlEvent);
 
         if (Boolean.TRUE.equals(needKeyName)) {
-            if (MERGE_KEY.equals(dataText) && isPlain(yamlEvent)) {
-                // Only the plain (unquoted) scalar `<<` is a merge key
+            if (isMergeKey(yamlEvent, dataText)) {
                 mapMerge.set(depth, true);
                 return false;
             }
             addKey(yamlEvent, dataText);
             enqueueString(yamlEvent, Event.KEY_NAME, dataText);
-        } else if (isPlain(yamlEvent)) {
+        } else if (tag != null && TAGS_TYPED.contains(tag)) {
+            enqueueTypedValue(yamlEvent, tag, dataText);
+        } else if (TAG_MERGE.equals(tag) || TAG_SEQ.equals(tag) || TAG_MAP.equals(tag)) {
+            throw new JsonParsingException(String.format(MSG_TAGGED_NODE, displayTag(tag), "scalar"), getLocation(yamlEvent));
+        } else if (isPlain(yamlEvent) && !TAG_STR.equals(tag) && !TAG_NON_SPECIFIC.equals(tag)) {
             if (dataText.isEmpty()) {
                 enqueue(yamlEvent, Event.VALUE_NULL, NumberType.NONE, "", UNSET_NUMBER);
             } else {
@@ -1070,6 +1143,19 @@ abstract class YamlParser<E, M> implements JsonParser {
         }
     }
 
+    /**
+     * Reject a sequence or mapping with the tag of a scalar type or of the other
+     * kind of collection. Other tags are ignored.
+     */
+    void validateCollectionTag(E yamlEvent, String eventId) {
+        String tag = getTag(yamlEvent);
+
+        if (tag != null && (TAGS_SCALAR.contains(tag) || tag.equals(SEQUENCE_START.equals(eventId) ? TAG_MAP : TAG_SEQ))) {
+            String kind = SEQUENCE_START.equals(eventId) ? "sequence" : "mapping";
+            throw new JsonParsingException(String.format(MSG_TAGGED_NODE, displayTag(tag), kind), getLocation(yamlEvent));
+        }
+    }
+
     boolean enqueueEvent(E yamlEvent) {
         LOGGER.finer(() -> "Enqueue YAML jsonEvent: " + yamlEvent);
         currentNumber = null;
@@ -1077,6 +1163,10 @@ abstract class YamlParser<E, M> implements JsonParser {
         boolean eventFound = true;
         String eventId = getEventId(yamlEvent);
         validateNodePosition(yamlEvent, eventId);
+
+        if (SEQUENCE_START.equals(eventId) || MAPPING_START.equals(eventId)) {
+            validateCollectionTag(yamlEvent, eventId);
+        }
 
         switch (eventId) {
         case DOCUMENT_START:
@@ -1627,6 +1717,13 @@ abstract class YamlParser<E, M> implements JsonParser {
     protected abstract String getEventId(E event);
 
     protected abstract String getValue(E event);
+
+    /**
+     * The tag of a scalar or the start of a collection, with any tag handle
+     * expanded (e.g. {@code tag:yaml.org,2002:str} for {@code !!str}), or null
+     * when the node has no tag.
+     */
+    protected abstract String getTag(E event);
 
     protected abstract boolean isPlain(E event);
 }
