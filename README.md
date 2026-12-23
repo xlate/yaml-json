@@ -89,6 +89,11 @@ try (JsonWriter writer = Yaml.createWriter(out)) {
 
 Use `Yaml.createGenerator(Writer)` to write events one at a time.
 
+`JsonGenerator.write(double)` writes NaN and infinity as `.nan`, `.inf` and `-.inf`, the YAML values for them, where
+JSON-P implementations throw a `NumberFormatException`. They are read back as strings (see [Scalar types](#scalar-types)).
+When writing to an `OutputStream`, a character that the charset cannot encode is an error (a `JsonException`), not
+replaced with `?`. YAML documents are normally UTF-8, UTF-16 or UTF-32.
+
 ### Settings
 
 Pass settings to the factory methods. Use the constants of `Yaml.Settings` and `Yaml.Versions`: their values are
@@ -124,6 +129,10 @@ See the [javadoc](https://javadoc.io/doc/io.xlate/yaml-json) for details.
 Unquoted values are read with the YAML 1.2 Core Schema. `null` and `~` become JSON null, `true` and `false` become
 booleans, and integers (including octal `0o17` and hexadecimal `0x1F`) and floats become numbers. Everything else,
 and every quoted value, is a string. `.inf`, `-.inf` and `.nan` are read as strings, since JSON has no such numbers.
+
+To keep untrusted input from being slow to convert, a number of more than 1,100 characters, or with a scale beyond
+±100,000 (such as `1E+200000`), is a parsing error. The generator does not apply these limits, so a `BigDecimal`
+outside them can be written but not read back.
 
 When `YAML_VERSION` is explicitly set to `V1_1`, the YAML 1.1 types apply instead, as in snakeyaml:
 `yes`/`no`/`on`/`off` are booleans, `0777` is octal, `0b101` is binary, `1_000` is the number 1000 and `190:20:30`

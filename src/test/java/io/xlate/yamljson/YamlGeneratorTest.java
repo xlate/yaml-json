@@ -19,6 +19,7 @@ import static io.xlate.yamljson.YamlTestHelper.VERSIONS_SOURCE;
 import static io.xlate.yamljson.YamlTestHelper.createGenerator;
 import static io.xlate.yamljson.YamlTestHelper.createParser;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static io.xlate.yamljson.YamlTestHelper.createReader;
 
@@ -29,12 +30,15 @@ import java.io.StringWriter;
 import java.io.Writer;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 import jakarta.json.Json;
+import jakarta.json.JsonException;
 import jakarta.json.JsonValue;
 import jakarta.json.stream.JsonGenerationException;
 import jakarta.json.stream.JsonGenerator;
@@ -496,6 +500,34 @@ class YamlGeneratorTest {
 
             assertThrows(JsonGenerationException.class, generator::writeEnd);
         }
+    }
+
+    @ParameterizedTest
+    @MethodSource(VERSIONS_SOURCE)
+    void testUnmappableCharacterIsAnError(String version) {
+        JsonGeneratorFactory factory = Yaml.createGeneratorFactory(Map.of(Yaml.Settings.YAML_VERSION, version));
+        ByteArrayOutputStream stream = new ByteArrayOutputStream();
+
+        JsonException e = assertThrows(JsonException.class, () -> {
+            try (JsonGenerator generator = factory.createGenerator(stream, StandardCharsets.ISO_8859_1)) {
+                generator.write("\u00e9\u65e5\u672c");
+            }
+        });
+
+        assertInstanceOf(CharacterCodingException.class, e.getCause());
+    }
+
+    @ParameterizedTest
+    @MethodSource(VERSIONS_SOURCE)
+    void testMappableCharactersWithCharset(String version) {
+        JsonGeneratorFactory factory = Yaml.createGeneratorFactory(Map.of(Yaml.Settings.YAML_VERSION, version));
+        ByteArrayOutputStream stream = new ByteArrayOutputStream();
+
+        try (JsonGenerator generator = factory.createGenerator(stream, StandardCharsets.ISO_8859_1)) {
+            generator.write("\u00e9");
+        }
+
+        assertEquals("\"\u00e9\"\n", stream.toString(StandardCharsets.ISO_8859_1));
     }
 
     static String generate(String version, Consumer<JsonGenerator> body) {
