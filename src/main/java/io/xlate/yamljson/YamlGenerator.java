@@ -201,30 +201,40 @@ abstract class YamlGenerator<E, S> implements JsonGenerator {
             return value;
         }
 
-        StringBuilder result = null;
+        final int index = indexOfUnpairedSurrogate(value);
 
-        for (int i = 0, length = value.length(); i < length; i++) {
-            char c = value.charAt(i);
-
-            if (Character.isHighSurrogate(c) && i + 1 < length && Character.isLowSurrogate(value.charAt(i + 1))) {
-                if (result != null) {
-                    result.append(c).append(value.charAt(i + 1));
-                }
-                i++;
-            } else if (Character.isSurrogate(c)) {
-                if (unpairedSurrogates == Yaml.UnpairedSurrogates.REJECT) {
-                    throw new JsonGenerationException(String.format(MSG_UNPAIRED_SURROGATE, i));
-                }
-                if (result == null) {
-                    result = new StringBuilder(length).append(value, 0, i);
-                }
-                result.append('\uFFFD');
-            } else if (result != null) {
-                result.append(c);
-            }
+        if (index < 0) {
+            return value;
+        }
+        if (unpairedSurrogates == Yaml.UnpairedSurrogates.REJECT) {
+            throw new JsonGenerationException(String.format(MSG_UNPAIRED_SURROGATE, index));
         }
 
-        return result != null ? result.toString() : value;
+        // String.codePoints() gives an unpaired surrogate as a code point of its own
+        StringBuilder result = new StringBuilder(value.length());
+        value.codePoints().forEach(c -> result.appendCodePoint(isSurrogate(c) ? '\uFFFD' : c));
+        return result.toString();
+    }
+
+    static int indexOfUnpairedSurrogate(String value) {
+        int index = 0;
+
+        while (index < value.length()) {
+            // A surrogate pair is one code point; an unpaired surrogate is returned as it is
+            final int c = value.codePointAt(index);
+
+            if (isSurrogate(c)) {
+                return index;
+            }
+
+            index += Character.charCount(c);
+        }
+
+        return -1;
+    }
+
+    static boolean isSurrogate(int codePoint) {
+        return codePoint >= Character.MIN_SURROGATE && codePoint <= Character.MAX_SURROGATE;
     }
 
     StyleType chooseStyle(String value, Predicate<String> quoteCheck) {
