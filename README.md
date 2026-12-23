@@ -120,6 +120,7 @@ JsonGeneratorFactory factory = Yaml.createGeneratorFactory(config);
 | `DUMP_QUOTE_NUMERIC_STRINGS` | `true` | With `DUMP_MINIMIZE_QUOTES`, still quote strings that look like numbers. |
 | `DUMP_LITERAL_BLOCK_STYLE` | `false` | Write strings that contain newlines in literal block style (`\|`). |
 | `DUMP_WRITE_PLAIN_BIGDECIMAL` | `false` | Write `BigDecimal` values without scientific notation. |
+| `DUMP_UNPAIRED_SURROGATES` | `REJECT` | How to write a string with an unpaired surrogate character: `REJECT` (an error), `REPLACE` (with U+FFFD) or `IGNORE` (unchecked, as before 0.3.1; snakeyaml may write it as another character). |
 
 See the [javadoc](https://javadoc.io/doc/io.xlate/yaml-json) for details.
 

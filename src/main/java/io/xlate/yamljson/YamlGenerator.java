@@ -77,6 +77,7 @@ abstract class YamlGenerator<E, S> implements JsonGenerator {
 
     static final String MSG_VALUE_WITHOUT_KEY = "Value in object context must be preceded by a key";
     static final String MSG_KEY_WITHOUT_VALUE = "Key in object context must be followed by a value";
+    static final String MSG_UNPAIRED_SURROGATE = "String contains an unpaired surrogate character at index %d";
 
     private final Deque<ContextType> context = new ArrayDeque<>();
     /**
@@ -93,6 +94,7 @@ abstract class YamlGenerator<E, S> implements JsonGenerator {
     private final boolean quoteNumericStrings;
     private final boolean literalBlockStyle;
     private final boolean writePlainBigDecimal;
+    private final Yaml.UnpairedSurrogates unpairedSurrogates;
     private final StringQuotingChecker quoteChecker;
 
     YamlGenerator(Map<String, Object> properties, Map<StyleType, S> styleTypes, Writer writer) {
@@ -103,6 +105,7 @@ abstract class YamlGenerator<E, S> implements JsonGenerator {
         this.quoteNumericStrings = parse(properties, Yaml.Settings.DUMP_QUOTE_NUMERIC_STRINGS, TRUE);
         this.literalBlockStyle = parse(properties, Yaml.Settings.DUMP_LITERAL_BLOCK_STYLE, FALSE);
         this.writePlainBigDecimal = parse(properties, Yaml.Settings.DUMP_WRITE_PLAIN_BIGDECIMAL, FALSE);
+        this.unpairedSurrogates = (Yaml.UnpairedSurrogates) properties.get(Yaml.Settings.DUMP_UNPAIRED_SURROGATES);
         this.quoteChecker = new StringQuotingChecker(quoteNumericStrings,
                 Yaml.Versions.V1_1.equals(properties.get(Yaml.Settings.YAML_VERSION)));
     }
@@ -152,8 +155,9 @@ abstract class YamlGenerator<E, S> implements JsonGenerator {
     }
 
     JsonGenerator writeScalar(String value) {
+        final String checkedValue = checkSurrogates(value);
         beforeValue();
-        emitScalar(value);
+        emitScalar(checkedValue);
         afterValue();
         return this;
     }
@@ -184,6 +188,48 @@ abstract class YamlGenerator<E, S> implements JsonGenerator {
         final String scalarValue = String.valueOf(value);
         final StyleType style = forcePlain ? StyleType.PLAIN : chooseStyle(scalarValue, quoteCheck);
         emit(buildScalarEvent(scalarValue, styleTypes.get(style)));
+    }
+
+    /**
+     * Reject, or replace with U+FFFD, the unpaired surrogates of a string, as set
+     * by {@link Yaml.Settings#DUMP_UNPAIRED_SURROGATES}. The snakeyaml emitters do
+     * not write them reliably: a high surrogate followed by a character that is
+     * not a low surrogate is combined with it into another character.
+     */
+    String checkSurrogates(String value) {
+        if (unpairedSurrogates == Yaml.UnpairedSurrogates.IGNORE) {
+            return value;
+        }
+
+        final int length = value.length();
+        StringBuilder result = null;
+        int index = 0;
+
+        while (index < length) {
+            // A surrogate pair is one code point; an unpaired surrogate is returned as it is
+            final int c = value.codePointAt(index);
+
+            if (isSurrogate(c)) {
+                if (unpairedSurrogates == Yaml.UnpairedSurrogates.REJECT) {
+                    throw new JsonGenerationException(String.format(MSG_UNPAIRED_SURROGATE, index));
+                }
+                if (result == null) {
+                    // Created only for a string to change, starting with the text checked so far
+                    result = new StringBuilder(length).append(value, 0, index);
+                }
+                result.append('\uFFFD');
+            } else if (result != null) {
+                result.appendCodePoint(c);
+            }
+
+            index += Character.charCount(c);
+        }
+
+        return result != null ? result.toString() : value;
+    }
+
+    static boolean isSurrogate(int codePoint) {
+        return codePoint >= Character.MIN_SURROGATE && codePoint <= Character.MAX_SURROGATE;
     }
 
     StyleType chooseStyle(String value, Predicate<String> quoteCheck) {
@@ -235,7 +281,7 @@ abstract class YamlGenerator<E, S> implements JsonGenerator {
             throw new JsonGenerationException(MSG_KEY_WITHOUT_VALUE);
         }
 
-        emitScalar(name, false, quoteChecker::needToQuoteName);
+        emitScalar(checkSurrogates(name), false, quoteChecker::needToQuoteName);
         keyPending = true;
         return this;
     }

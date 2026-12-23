@@ -103,6 +103,37 @@ public final class Yaml {
     }
 
     /**
+     * How a {@link jakarta.json.stream.JsonGenerator} writes a string or key that
+     * contains an unpaired surrogate character, set with
+     * {@link Settings#DUMP_UNPAIRED_SURROGATES}.
+     * <p>
+     * An unpaired surrogate is not a Unicode character, and the YAML emitters
+     * do not write it reliably: a high surrogate followed by a character that is
+     * not a low surrogate is combined with that character into another
+     * character, so {@code "a\uD800b"} is written as {@code "a\u2462b"}.
+     *
+     * @since 0.3.1
+     */
+    public enum UnpairedSurrogates {
+        /**
+         * Write the string as it is, without checking it. Unpaired surrogates
+         * may be written as other characters, as described above. This was the
+         * behavior prior to 0.3.1.
+         */
+        IGNORE,
+        /**
+         * Throw a {@link jakarta.json.stream.JsonGenerationException}, before
+         * anything is written for the string. This is the default.
+         */
+        REJECT,
+        /**
+         * Write U+FFFD, the Unicode replacement character, in place of each
+         * unpaired surrogate.
+         */
+        REPLACE
+    }
+
+    /**
      * Constants of supported property keys.
      */
     public static final class Settings {
@@ -325,6 +356,15 @@ public final class Yaml {
          * @since 0.2
          */
         public static final String DUMP_WRITE_PLAIN_BIGDECIMAL = PRE + "DUMP_WRITE_PLAIN_BIGDECIMAL";
+
+        /**
+         * How a string or key that contains an unpaired surrogate character is
+         * written: a {@link UnpairedSurrogates} constant, or its name. Default
+         * {@link UnpairedSurrogates#REJECT}.
+         *
+         * @since 0.3.1
+         */
+        public static final String DUMP_UNPAIRED_SURROGATES = PRE + "DUMP_UNPAIRED_SURROGATES";
     }
 
     private static final YamlProvider PROVIDER = new YamlProvider();

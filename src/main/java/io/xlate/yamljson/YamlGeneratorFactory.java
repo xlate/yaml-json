@@ -19,6 +19,7 @@ import static io.xlate.yamljson.SettingsBuilder.getConfig;
 import static io.xlate.yamljson.SettingsBuilder.getProperty;
 import static io.xlate.yamljson.SettingsBuilder.loadProvider;
 import static io.xlate.yamljson.SettingsBuilder.noProvidersFound;
+import static io.xlate.yamljson.SettingsBuilder.replace;
 
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
@@ -82,6 +83,8 @@ class YamlGeneratorFactory implements JsonGeneratorFactory, SettingsBuilder {
 
     YamlGeneratorFactory(Map<String, ?> properties) {
         this.properties = new HashMap<>(properties);
+        replace(this.properties, Yaml.Settings.DUMP_UNPAIRED_SURROGATES, Yaml.UnpairedSurrogates::valueOf,
+                Yaml.UnpairedSurrogates.REJECT);
 
         Object version = properties.get(Yaml.Settings.YAML_VERSION);
 
