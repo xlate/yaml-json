@@ -160,4 +160,22 @@ class YamlReaderTest {
             assertEquals(errorMessage, thrown.getCause().getMessage());
         });
     }
+
+    @ParameterizedTest
+    @MethodSource(VERSIONS_SOURCE)
+    void testMultipleDocumentsRejected(String version) {
+        try (JsonReader reader = createReader(version, new StringReader("a: 1\n---\nb: 2\n"))) {
+            JsonParsingException thrown = assertThrows(JsonParsingException.class, reader::readObject);
+            assertEquals(YamlReader.MSG_MULTIPLE_DOCUMENTS, thrown.getMessage());
+            assertEquals(3, thrown.getLocation().getLineNumber());
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource(VERSIONS_SOURCE)
+    void testSingleDocumentWithMarkers(String version) {
+        try (JsonReader reader = createReader(version, new StringReader("---\na: 1\n...\n# trailing comment\n"))) {
+            assertEquals(1, reader.readObject().getInt("a"));
+        }
+    }
 }

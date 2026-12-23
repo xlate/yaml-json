@@ -1148,6 +1148,10 @@ abstract class YamlParser<E, M> implements JsonParser {
      * kind of collection. Other tags are ignored.
      */
     void validateCollectionTag(E yamlEvent, String eventId) {
+        if (!SEQUENCE_START.equals(eventId) && !MAPPING_START.equals(eventId)) {
+            return;
+        }
+
         String tag = getTag(yamlEvent);
 
         if (tag != null && (TAGS_SCALAR.contains(tag) || tag.equals(SEQUENCE_START.equals(eventId) ? TAG_MAP : TAG_SEQ))) {
@@ -1163,13 +1167,15 @@ abstract class YamlParser<E, M> implements JsonParser {
         boolean eventFound = true;
         String eventId = getEventId(yamlEvent);
         validateNodePosition(yamlEvent, eventId);
-
-        if (SEQUENCE_START.equals(eventId) || MAPPING_START.equals(eventId)) {
-            validateCollectionTag(yamlEvent, eventId);
-        }
+        validateCollectionTag(yamlEvent, eventId);
 
         switch (eventId) {
         case DOCUMENT_START:
+            // Anchors are local to their document: an alias may not refer to an earlier document
+            anchors.clear();
+            eventFound = false;
+            break;
+
         case DOCUMENT_END:
             eventFound = false;
             break;
@@ -1402,6 +1408,14 @@ abstract class YamlParser<E, M> implements JsonParser {
     @Override
     public JsonLocation getLocation() {
         return getLocation(currentYamlEvent);
+    }
+
+    /**
+     * The location of the event that {@link #next()} will return, after
+     * {@link #hasNext()} returned true.
+     */
+    JsonLocation getNextLocation() {
+        return getLocation(yamlEventQueue.peekFirst());
     }
 
     JsonLocation getLocation(E yamlEvent) {

@@ -70,6 +70,11 @@ number 42). A value that is not valid for its tag, such as `!!int abc`, is a par
 `!!map` tag on the other kind of node. Other tags, such as `!!binary`, `!!timestamp` or custom tags, are ignored:
 the value is read as if it had no tag.
 
+A YAML stream may contain several documents. A `JsonParser` returns the root value of each document in turn, so
+`JsonParser.getValueStream()` reads them all, and an empty document is read as `null`. A `JsonReader` reads a single
+document and throws a `JsonParsingException` when the input contains more. A `JsonGenerator` writes each root value
+as a new document.
+
 ### SnakeYaml (YAML 1.1):
   ```xml
   <dependency>
