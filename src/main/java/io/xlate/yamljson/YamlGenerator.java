@@ -201,36 +201,31 @@ abstract class YamlGenerator<E, S> implements JsonGenerator {
             return value;
         }
 
-        final int index = indexOfUnpairedSurrogate(value);
-
-        if (index < 0) {
-            return value;
-        }
-        if (unpairedSurrogates == Yaml.UnpairedSurrogates.REJECT) {
-            throw new JsonGenerationException(String.format(MSG_UNPAIRED_SURROGATE, index));
-        }
-
-        // String.codePoints() gives an unpaired surrogate as a code point of its own
-        StringBuilder result = new StringBuilder(value.length());
-        value.codePoints().forEach(c -> result.appendCodePoint(isSurrogate(c) ? '\uFFFD' : c));
-        return result.toString();
-    }
-
-    static int indexOfUnpairedSurrogate(String value) {
+        final int length = value.length();
+        StringBuilder result = null;
         int index = 0;
 
-        while (index < value.length()) {
+        while (index < length) {
             // A surrogate pair is one code point; an unpaired surrogate is returned as it is
             final int c = value.codePointAt(index);
 
             if (isSurrogate(c)) {
-                return index;
+                if (unpairedSurrogates == Yaml.UnpairedSurrogates.REJECT) {
+                    throw new JsonGenerationException(String.format(MSG_UNPAIRED_SURROGATE, index));
+                }
+                if (result == null) {
+                    // Created only for a string to change, starting with the text checked so far
+                    result = new StringBuilder(length).append(value, 0, index);
+                }
+                result.append('\uFFFD');
+            } else if (result != null) {
+                result.appendCodePoint(c);
             }
 
             index += Character.charCount(c);
         }
 
-        return -1;
+        return result != null ? result.toString() : value;
     }
 
     static boolean isSurrogate(int codePoint) {
