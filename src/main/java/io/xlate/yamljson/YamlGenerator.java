@@ -94,7 +94,7 @@ abstract class YamlGenerator<E, S> implements JsonGenerator {
     private final boolean quoteNumericStrings;
     private final boolean literalBlockStyle;
     private final boolean writePlainBigDecimal;
-    private final boolean replaceUnpairedSurrogates;
+    private final Yaml.UnpairedSurrogates unpairedSurrogates;
     private final StringQuotingChecker quoteChecker;
 
     YamlGenerator(Map<String, Object> properties, Map<StyleType, S> styleTypes, Writer writer) {
@@ -105,7 +105,7 @@ abstract class YamlGenerator<E, S> implements JsonGenerator {
         this.quoteNumericStrings = parse(properties, Yaml.Settings.DUMP_QUOTE_NUMERIC_STRINGS, TRUE);
         this.literalBlockStyle = parse(properties, Yaml.Settings.DUMP_LITERAL_BLOCK_STYLE, FALSE);
         this.writePlainBigDecimal = parse(properties, Yaml.Settings.DUMP_WRITE_PLAIN_BIGDECIMAL, FALSE);
-        this.replaceUnpairedSurrogates = parse(properties, Yaml.Settings.DUMP_REPLACE_UNPAIRED_SURROGATES, FALSE);
+        this.unpairedSurrogates = (Yaml.UnpairedSurrogates) properties.get(Yaml.Settings.DUMP_UNPAIRED_SURROGATES);
         this.quoteChecker = new StringQuotingChecker(quoteNumericStrings,
                 Yaml.Versions.V1_1.equals(properties.get(Yaml.Settings.YAML_VERSION)));
     }
@@ -191,12 +191,16 @@ abstract class YamlGenerator<E, S> implements JsonGenerator {
     }
 
     /**
-     * Reject, or replace with U+FFFD, the unpaired surrogates of a string. The
-     * snakeyaml emitters do not write them reliably: a high surrogate followed by
-     * a character that is not a low surrogate is combined with it into another
-     * character.
+     * Reject, or replace with U+FFFD, the unpaired surrogates of a string, as set
+     * by {@link Yaml.Settings#DUMP_UNPAIRED_SURROGATES}. The snakeyaml emitters do
+     * not write them reliably: a high surrogate followed by a character that is
+     * not a low surrogate is combined with it into another character.
      */
     String checkSurrogates(String value) {
+        if (unpairedSurrogates == Yaml.UnpairedSurrogates.IGNORE) {
+            return value;
+        }
+
         StringBuilder result = null;
 
         for (int i = 0, length = value.length(); i < length; i++) {
@@ -208,7 +212,7 @@ abstract class YamlGenerator<E, S> implements JsonGenerator {
                 }
                 i++;
             } else if (Character.isSurrogate(c)) {
-                if (!replaceUnpairedSurrogates) {
+                if (unpairedSurrogates == Yaml.UnpairedSurrogates.REJECT) {
                     throw new JsonGenerationException(String.format(MSG_UNPAIRED_SURROGATE, i));
                 }
                 if (result == null) {

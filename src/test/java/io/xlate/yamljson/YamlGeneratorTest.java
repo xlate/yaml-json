@@ -45,6 +45,7 @@ import jakarta.json.stream.JsonGenerator;
 import jakarta.json.stream.JsonGeneratorFactory;
 import jakarta.json.stream.JsonParser;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledIfSystemProperty;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -530,9 +531,49 @@ class YamlGeneratorTest {
 
     @ParameterizedTest
     @MethodSource(VERSIONS_SOURCE)
-    void testUnpairedSurrogatesReplaced(String version) {
+    void testUnpairedSurrogatesExplicitlyRejected(String version) {
         JsonGeneratorFactory factory = Yaml.createGeneratorFactory(Map.of(Yaml.Settings.YAML_VERSION, version,
-                Yaml.Settings.DUMP_REPLACE_UNPAIRED_SURROGATES, true));
+                Yaml.Settings.DUMP_UNPAIRED_SURROGATES, "REJECT"));
+
+        try (JsonGenerator generator = factory.createGenerator(new StringWriter())) {
+            assertThrows(JsonGenerationException.class, () -> generator.write("a\uD800b"));
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource(VERSIONS_SOURCE)
+    void testUnpairedSurrogatesIgnored(String version) {
+        JsonGeneratorFactory factory = Yaml.createGeneratorFactory(Map.of(Yaml.Settings.YAML_VERSION, version,
+                Yaml.Settings.DUMP_UNPAIRED_SURROGATES, Yaml.UnpairedSurrogates.IGNORE));
+        StringWriter writer = new StringWriter();
+
+        try (JsonGenerator generator = factory.createGenerator(writer)) {
+            // Written unchecked: the emitters escape an unpaired surrogate at the end of a string
+            generator.writeStartArray().write("a\uD800").write("a\uD800b").writeEnd();
+        }
+
+        try (JsonParser parser = createParser(version, new StringReader(writer.toString()))) {
+            parser.next();
+            assertEquals("a\uD800", parser.getArray().getString(0));
+        }
+    }
+
+    @Test
+    void testInvalidUnpairedSurrogatesSetting() {
+        Map<String, Object> config = Map.of(Yaml.Settings.DUMP_UNPAIRED_SURROGATES, "ALLOW");
+        assertThrows(IllegalArgumentException.class, () -> Yaml.createGeneratorFactory(config));
+    }
+
+    @ParameterizedTest
+    @MethodSource(VERSIONS_SOURCE)
+    void testUnpairedSurrogatesReplaced(String version) {
+        testUnpairedSurrogatesReplaced(version, Yaml.UnpairedSurrogates.REPLACE);
+        testUnpairedSurrogatesReplaced(version, "REPLACE");
+    }
+
+    void testUnpairedSurrogatesReplaced(String version, Object setting) {
+        JsonGeneratorFactory factory = Yaml.createGeneratorFactory(Map.of(Yaml.Settings.YAML_VERSION, version,
+                Yaml.Settings.DUMP_UNPAIRED_SURROGATES, setting));
 
         for (String[] entry : UNPAIRED_SURROGATES) {
             StringWriter writer = new StringWriter();
