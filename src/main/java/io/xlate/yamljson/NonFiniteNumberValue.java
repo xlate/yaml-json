@@ -42,7 +42,7 @@ final class NonFiniteNumberValue implements NonFiniteNumber {
 
     @Override
     public CharSequence getChars() {
-        return text;
+        return getString();
     }
 
     @Override
