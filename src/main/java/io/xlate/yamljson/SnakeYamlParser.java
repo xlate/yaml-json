@@ -73,6 +73,17 @@ final class SnakeYamlParser extends YamlParser<org.yaml.snakeyaml.events.Event, 
     }
 
     @Override
+    protected String getTag(org.yaml.snakeyaml.events.Event event) {
+        if (event instanceof org.yaml.snakeyaml.events.ScalarEvent) {
+            return ((org.yaml.snakeyaml.events.ScalarEvent) event).getTag();
+        }
+        if (event instanceof org.yaml.snakeyaml.events.CollectionStartEvent) {
+            return ((org.yaml.snakeyaml.events.CollectionStartEvent) event).getTag();
+        }
+        return null;
+    }
+
+    @Override
     protected String getValue(org.yaml.snakeyaml.events.Event event) {
         return ((org.yaml.snakeyaml.events.ScalarEvent) event).getValue();
     }

@@ -64,6 +64,12 @@ Unquoted values are read with the YAML 1.2 Core Schema unless `YAML_VERSION` is 
 YAML 1.1 types apply, as in snakeyaml: for example `yes`/`no`/`on`/`off` are booleans, `0777` is octal and `1_000` is
 the number 1000.
 
+Explicit tags of the YAML types are applied: `!!str` (or the non-specific `!`) reads any scalar as a string, and
+`!!null`, `!!bool`, `!!int` and `!!float` read the value with that type, even when quoted (`!!int "42"` is the
+number 42). A value that is not valid for its tag, such as `!!int abc`, is a parsing error, as is a `!!seq` or
+`!!map` tag on the other kind of node. Other tags, such as `!!binary`, `!!timestamp` or custom tags, are ignored:
+the value is read as if it had no tag.
+
 ### SnakeYaml (YAML 1.1):
   ```xml
   <dependency>

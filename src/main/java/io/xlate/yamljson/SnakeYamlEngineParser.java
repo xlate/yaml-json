@@ -76,6 +76,17 @@ final class SnakeYamlEngineParser extends YamlParser<org.snakeyaml.engine.v2.eve
     }
 
     @Override
+    protected String getTag(org.snakeyaml.engine.v2.events.Event event) {
+        if (event instanceof org.snakeyaml.engine.v2.events.ScalarEvent) {
+            return ((org.snakeyaml.engine.v2.events.ScalarEvent) event).getTag().orElse(null);
+        }
+        if (event instanceof org.snakeyaml.engine.v2.events.CollectionStartEvent) {
+            return ((org.snakeyaml.engine.v2.events.CollectionStartEvent) event).getTag().orElse(null);
+        }
+        return null;
+    }
+
+    @Override
     protected String getValue(org.snakeyaml.engine.v2.events.Event event) {
         return ((org.snakeyaml.engine.v2.events.ScalarEvent) event).getValue();
     }
