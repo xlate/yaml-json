@@ -31,7 +31,7 @@ import jakarta.json.JsonString;
  * {@link JsonString}. A {@link jakarta.json.stream.JsonGenerator} created by
  * {@link Yaml} writes them as numbers.
  *
- * @since 0.3.1
+ * @since 0.4.0
  */
 public interface NonFiniteNumber extends JsonString {
 

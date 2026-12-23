@@ -36,7 +36,7 @@ import jakarta.json.stream.JsonParser;
  * }
  * </pre>
  *
- * @since 0.3.1
+ * @since 0.4.0
  */
 public interface YamlParser extends JsonParser {
 

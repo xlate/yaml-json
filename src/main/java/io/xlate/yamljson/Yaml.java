@@ -112,13 +112,13 @@ public final class Yaml {
      * not a low surrogate is combined with that character into another
      * character, so {@code "a\uD800b"} is written as {@code "a\u2462b"}.
      *
-     * @since 0.3.1
+     * @since 0.4.0
      */
     public enum UnpairedSurrogates {
         /**
          * Write the string as it is, without checking it. Unpaired surrogates
          * may be written as other characters, as described above. This was the
-         * behavior prior to 0.3.1.
+         * behavior prior to 0.4.0.
          */
         IGNORE,
         /**
@@ -362,7 +362,7 @@ public final class Yaml {
          * written: a {@link UnpairedSurrogates} constant, or its name. Default
          * {@link UnpairedSurrogates#REJECT}.
          *
-         * @since 0.3.1
+         * @since 0.4.0
          */
         public static final String DUMP_UNPAIRED_SURROGATES = PRE + "DUMP_UNPAIRED_SURROGATES";
     }
