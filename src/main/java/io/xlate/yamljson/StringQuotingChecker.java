@@ -34,6 +34,29 @@ class StringQuotingChecker {
         return needToQuote(value, quoteNumericStrings);
     }
 
+    /**
+     * Whether a string contains a character that snakeyaml and snakeyaml-engine
+     * write unescaped in every style except double-quoted, but do not read back
+     * as written: the line breaks NEL (U+0085), LS (U+2028) and PS (U+2029),
+     * which are read as line breaks or white space, and the byte order mark
+     * (U+FEFF), which is dropped at the start of a scalar. Only double-quoted
+     * style escapes them.
+     */
+    static boolean needsEscapes(String value) {
+        for (int i = 0, length = value.length(); i < length; i++) {
+            switch (value.charAt(i)) {
+            case '\u0085':
+            case '\u2028':
+            case '\u2029':
+            case '\uFEFF':
+                return true;
+            default:
+                break;
+            }
+        }
+        return false;
+    }
+
     boolean needToQuote(String value, boolean quoteNumeric) {
         return value.isEmpty() ||
                 isReservedKeyword(value) ||

@@ -181,34 +181,25 @@ abstract class YamlGenerator<E, S> implements JsonGenerator {
     }
 
     void emitScalar(Object value, boolean forcePlain, Predicate<String> quoteCheck) {
-        final String scalarValue;
-        final S style;
+        final String scalarValue = String.valueOf(value);
+        final StyleType style = forcePlain ? StyleType.PLAIN : chooseStyle(scalarValue, quoteCheck);
+        emit(buildScalarEvent(scalarValue, styleTypes.get(style)));
+    }
 
-        if (forcePlain) {
-            scalarValue = String.valueOf(value);
-            style = styleTypes.get(StyleType.PLAIN);
-        } else {
-            scalarValue = String.valueOf(value);
+    StyleType chooseStyle(String value, Predicate<String> quoteCheck) {
+        final boolean multiline = value.indexOf('\n') >= 0;
 
-            if (minimizeQuotes) {
-                if (scalarValue.indexOf('\n') >= 0) {
-                    style = styleTypes.get(StyleType.LITERAL);
-                } else if (quoteCheck.test(scalarValue)) {
-                    // Preserve quotes for keywords, indicators, and numeric strings (if configured)
-                    style = styleTypes.get(StyleType.DOUBLE_QUOTED);
-                } else {
-                    style = styleTypes.get(StyleType.PLAIN);
-                }
-            } else {
-                if (literalBlockStyle && scalarValue.indexOf('\n') >= 0) {
-                    style = styleTypes.get(StyleType.LITERAL);
-                } else {
-                    style = styleTypes.get(StyleType.DOUBLE_QUOTED);
-                }
-            }
+        if (StringQuotingChecker.needsEscapes(value)) {
+            return StyleType.DOUBLE_QUOTED;
         }
-
-        emit(buildScalarEvent(scalarValue, style));
+        if (minimizeQuotes) {
+            if (multiline) {
+                return StyleType.LITERAL;
+            }
+            // Preserve quotes for keywords, indicators, and numeric strings (if configured)
+            return quoteCheck.test(value) ? StyleType.DOUBLE_QUOTED : StyleType.PLAIN;
+        }
+        return literalBlockStyle && multiline ? StyleType.LITERAL : StyleType.DOUBLE_QUOTED;
     }
 
     protected static void execute(String name, IOOperation operation) {
