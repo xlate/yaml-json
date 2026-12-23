@@ -325,6 +325,19 @@ public final class Yaml {
          * @since 0.2
          */
         public static final String DUMP_WRITE_PLAIN_BIGDECIMAL = PRE + "DUMP_WRITE_PLAIN_BIGDECIMAL";
+
+        /**
+         * Whether an unpaired surrogate character in a string or key is
+         * replaced with U+FFFD, the Unicode replacement character (true), or
+         * is an error (false, default).
+         * <p>
+         * An unpaired surrogate is not a Unicode character, so YAML has no
+         * reliable way to write it. By default, writing a string that contains
+         * one throws a {@link jakarta.json.stream.JsonGenerationException}.
+         *
+         * @since 0.3.1
+         */
+        public static final String DUMP_REPLACE_UNPAIRED_SURROGATES = PRE + "DUMP_REPLACE_UNPAIRED_SURROGATES";
     }
 
     private static final YamlProvider PROVIDER = new YamlProvider();

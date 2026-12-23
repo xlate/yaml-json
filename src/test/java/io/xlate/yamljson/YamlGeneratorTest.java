@@ -502,6 +502,68 @@ class YamlGeneratorTest {
         }
     }
 
+    static final String[][] UNPAIRED_SURROGATES = {
+        // value, index of the first unpaired surrogate, value with U+FFFD replacements
+        { "a\uD800b", "1", "a\uFFFDb" },
+        { "a\uD800", "1", "a\uFFFD" },
+        { "\uDC00", "0", "\uFFFD" },
+        { "\uDC00\uD800", "0", "\uFFFD\uFFFD" },
+        { "\uD83D\uDE00\uD800\uD800\uDE00", "2", "\uD83D\uDE00\uFFFD\uD800\uDE00" },
+    };
+
+    @ParameterizedTest
+    @MethodSource(VERSIONS_SOURCE)
+    void testUnpairedSurrogatesAreAnError(String version) {
+        for (String[] entry : UNPAIRED_SURROGATES) {
+            String message = String.format(YamlGenerator.MSG_UNPAIRED_SURROGATE, Integer.parseInt(entry[1]));
+            StringWriter writer = new StringWriter();
+            JsonGenerator generator = createGenerator(version, writer);
+
+            JsonGenerationException e = assertThrows(JsonGenerationException.class, () -> generator.write(entry[0]));
+            assertEquals(message, e.getMessage());
+            assertEquals("", writer.toString());
+
+            assertGenerationFails(version, JsonGenerator::writeStartObject, g -> g.writeKey(entry[0]), message);
+            assertGenerationFails(version, JsonGenerator::writeStartArray, g -> g.write(Json.createValue(entry[0])), message);
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource(VERSIONS_SOURCE)
+    void testUnpairedSurrogatesReplaced(String version) {
+        JsonGeneratorFactory factory = Yaml.createGeneratorFactory(Map.of(Yaml.Settings.YAML_VERSION, version,
+                Yaml.Settings.DUMP_REPLACE_UNPAIRED_SURROGATES, true));
+
+        for (String[] entry : UNPAIRED_SURROGATES) {
+            StringWriter writer = new StringWriter();
+
+            try (JsonGenerator generator = factory.createGenerator(writer)) {
+                generator.writeStartObject().write(entry[0], entry[0]).writeEnd();
+            }
+
+            try (JsonParser parser = createParser(version, new StringReader(writer.toString()))) {
+                parser.next();
+                assertEquals(Map.of(entry[2], Json.createValue(entry[2])), parser.getObject());
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource(VERSIONS_SOURCE)
+    void testSurrogatePairsReadBack(String version) {
+        String value = "a\uD83D\uDE00b\uD83D\uDE00";
+        StringWriter writer = new StringWriter();
+
+        try (JsonGenerator generator = createGenerator(version, writer)) {
+            generator.writeStartObject().write(value, value).writeEnd();
+        }
+
+        try (JsonParser parser = createParser(version, new StringReader(writer.toString()))) {
+            parser.next();
+            assertEquals(Map.of(value, Json.createValue(value)), parser.getObject());
+        }
+    }
+
     @ParameterizedTest
     @MethodSource(VERSIONS_SOURCE)
     void testUnmappableCharacterIsAnError(String version) {
