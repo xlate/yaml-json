@@ -126,7 +126,7 @@ class YamlGeneratorFactory implements JsonGeneratorFactory, SettingsBuilder {
     public JsonGenerator createGenerator(OutputStream out, Charset charset) {
         Objects.requireNonNull(out, "out");
         Objects.requireNonNull(charset, "charset");
-        return createGenerator(new OutputStreamWriter(out, charset));
+        return createGenerator(new OutputStreamWriter(out, charset.newEncoder()));
     }
 
     @Override
