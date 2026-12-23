@@ -453,7 +453,7 @@ abstract class YamlParser<E, M> implements JsonParser {
             addAnchoredEvent(new AnchoredAliasEvent<>(currentYamlEvent, target, merge, excludedKeys), target.sizeToExpand(merge));
         }
 
-        Event jsonEventOverride = currentEvent != Event.VALUE_NULL ? currentEvent : null;
+        Event jsonEventOverride = currentEvent == Event.VALUE_NULL ? null : currentEvent;
         List<AnchoredDataEvent<E>> expanded = expand(target, merge, excludedKeys);
 
         if (merge) {
