@@ -47,10 +47,9 @@ import jakarta.json.JsonObjectBuilder;
 import jakarta.json.JsonValue;
 import jakarta.json.spi.JsonProvider;
 import jakarta.json.stream.JsonLocation;
-import jakarta.json.stream.JsonParser;
 import jakarta.json.stream.JsonParsingException;
 
-abstract class BaseYamlParser<E, M> implements JsonParser {
+abstract class BaseYamlParser<E, M> implements YamlParser {
 
     enum NumberType {
         INTEGER,
@@ -1386,20 +1385,24 @@ abstract class BaseYamlParser<E, M> implements JsonParser {
         return currentNumber.scale() == 0;
     }
 
+    @Override
     public boolean isPositiveInfinity() {
         assertEventValue();
         return this.currentNumberType == NumberType.POSITIVE_INFINITY;
     }
 
+    @Override
     public boolean isNegativeInfinity() {
         assertEventValue();
         return this.currentNumberType == NumberType.NEGATIVE_INFINITY;
     }
 
+    @Override
     public boolean isInfinite() {
         return isPositiveInfinity() || isNegativeInfinity();
     }
 
+    @Override
     public boolean isNaN() {
         assertEventValue();
         return this.currentNumberType == NumberType.NAN;
@@ -1702,13 +1705,26 @@ abstract class BaseYamlParser<E, M> implements JsonParser {
             value = jsonProvider.createValue(getBigDecimal());
             break;
         case VALUE_STRING:
-            value = jsonProvider.createValue(getString());
+            value = createStringValue();
             break;
         default:
             throw new IllegalStateException("Non-value event: " + event);
         }
 
         return value;
+    }
+
+    JsonValue createStringValue() {
+        switch (currentNumberType) {
+        case POSITIVE_INFINITY:
+            return new NonFiniteNumberValue(getString(), Double.POSITIVE_INFINITY);
+        case NEGATIVE_INFINITY:
+            return new NonFiniteNumberValue(getString(), Double.NEGATIVE_INFINITY);
+        case NAN:
+            return new NonFiniteNumberValue(getString(), Double.NaN);
+        default:
+            return jsonProvider.createValue(getString());
+        }
     }
 
     void addValue(Object builder, String keyName, JsonValue value) {
