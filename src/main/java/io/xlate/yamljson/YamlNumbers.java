@@ -30,7 +30,7 @@ final class YamlNumbers {
     }
 
     static boolean isSpecial(String dataText) {
-        return YamlParser.VALUES_INFINITY.contains(dataText) || YamlParser.VALUES_NAN.contains(dataText);
+        return BaseYamlParser.VALUES_INFINITY.contains(dataText) || BaseYamlParser.VALUES_NAN.contains(dataText);
     }
 
     /**

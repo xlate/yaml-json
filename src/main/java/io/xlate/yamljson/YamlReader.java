@@ -27,10 +27,10 @@ class YamlReader implements JsonReader {
     static final String MSG_MULTIPLE_DOCUMENTS = "The YAML input contains more than one document."
             + " Use JsonParser.getValueStream() to read each document";
 
-    final YamlParser<?, ?> parser;
+    final BaseYamlParser<?, ?> parser;
     boolean readable = true;
 
-    YamlReader(YamlParser<?, ?> parser) {
+    YamlReader(BaseYamlParser<?, ?> parser) {
         this.parser = parser;
     }
 

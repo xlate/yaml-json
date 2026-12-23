@@ -147,12 +147,12 @@ class YamlSecurityTest {
     @ParameterizedTest
     @MethodSource(VERSIONS_SOURCE)
     void testLongNumberRejected(String version) {
-        String maxLength = "9".repeat(YamlParser.MAX_NUMBER_LENGTH);
+        String maxLength = "9".repeat(BaseYamlParser.MAX_NUMBER_LENGTH);
         assertEquals(new java.math.BigDecimal(maxLength),
                 read(version, "[" + maxLength + "]").asJsonArray().getJsonNumber(0).bigDecimalValue());
         assertParseFails(version, "[" + maxLength + "9]");
         assertParseFails(version, "[0." + maxLength + "]");
-        assertParseFails(version, "[0x" + "f".repeat(YamlParser.MAX_NUMBER_LENGTH) + "]");
+        assertParseFails(version, "[0x" + "f".repeat(BaseYamlParser.MAX_NUMBER_LENGTH) + "]");
         assertParseFails(version, "[" + "9".repeat(1_000_000) + "]");
     }
 
@@ -188,7 +188,7 @@ class YamlSecurityTest {
         // Objects rather than arrays: SnakeYAML scans deeply nested flow sequences slowly
         assertEquals(max, depthOf(read(version, nestedObjects(max))));
         JsonParsingException e = assertParseFails(version, nestedObjects(max + 1));
-        assertEquals(String.format(YamlParser.MSG_NESTING_DEPTH, max), e.getMessage());
+        assertEquals(String.format(BaseYamlParser.MSG_NESTING_DEPTH, max), e.getMessage());
     }
 
     @ParameterizedTest
@@ -210,7 +210,7 @@ class YamlSecurityTest {
             yaml.append('a').append(i).append(": &a").append(i).append(" [*a").append(i - 1).append("]\n");
         }
         JsonParsingException e = assertParseFails(version, yaml.toString(), Yaml.Settings.LOAD_MAX_NESTING_DEPTH, 20);
-        assertEquals(String.format(YamlParser.MSG_NESTING_DEPTH, 20), e.getMessage());
+        assertEquals(String.format(BaseYamlParser.MSG_NESTING_DEPTH, 20), e.getMessage());
         assertEquals(31, depthOf(read(version, yaml.toString()).asJsonObject().get("a30")));
     }
 

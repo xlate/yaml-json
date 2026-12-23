@@ -103,7 +103,7 @@ class Yaml11SchemaTest {
         try (JsonParser parser = Yaml.createParserFactory(V1_1).createParser(new StringReader("[" + value + "]"))) {
             parser.next();
             assertEquals(Event.VALUE_STRING, parser.next());
-            assertTrue(((YamlParser<?, ?>) parser).isInfinite() || ((YamlParser<?, ?>) parser).isNaN());
+            assertTrue(((BaseYamlParser<?, ?>) parser).isInfinite() || ((BaseYamlParser<?, ?>) parser).isNaN());
         }
     }
 
@@ -121,7 +121,7 @@ class Yaml11SchemaTest {
     void testNullsAndLimits() {
         assertEquals(JsonValue.NULL, read("~"));
         assertEquals(JsonValue.NULL, read("Null"));
-        assertThrows(JsonParsingException.class, () -> read("0b" + "1".repeat(YamlParser.MAX_NUMBER_LENGTH)));
+        assertThrows(JsonParsingException.class, () -> read("0b" + "1".repeat(BaseYamlParser.MAX_NUMBER_LENGTH)));
         // Long base 60 values are checked part by part, without overflowing the stack
         assertThrows(JsonParsingException.class, () -> read("1" + ":30".repeat(20_000)));
         assertThrows(JsonParsingException.class, () -> read("1" + ":30".repeat(20_000) + ".5"));
